@@ -331,6 +331,47 @@ def _attribute(folded, table):
     return values.pop(), tuple(match for _, match in found)
 
 
+# "bez automatika", "nije dizel", "ne želim automatik", "osim dizela", "not diesel": the user excludes the value.
+_NEGATOR = (r"(?:\b(?:bez|osim|nije|nisu|ne|nece|nemoj|no|not|without|except|excluding|iskljuci\w*)"
+            r"(?:\s+(?:zelim|zelimo|hocu|hocemo|trebam|trebamo|da|bude|budu|je|su|bi|neka|want|wanna|need)){0,3}\s+)$")
+
+
+class _Span:
+    """A match-like (start, end) so a negator word and its fuel / gearbox word are consumed together."""
+
+    def __init__(self, start, end):
+        self._bounds = (start, end)
+
+    def start(self):
+        return self._bounds[0]
+
+    def end(self):
+        return self._bounds[1]
+
+
+def _signed_attribute(folded, table):
+    """(value, spans) like ``_attribute``, but a value the message negates comes back as "!value".
+
+    "golf bez automatika" -> ("!automatic", ...). A positive mention wins over a negated one
+    ("dizel, ne benzin" is diesel); two different negated values, or a positive and a conflicting one,
+    give ('', spans) like any conflict."""
+    positive, negated, spans = set(), set(), []
+    for value, pattern in table:
+        for match in re.finditer(pattern, folded):
+            negator = re.search(_NEGATOR, folded[:match.start()])
+            if negator:
+                negated.add(value)
+                spans.append(_Span(negator.start(), match.end()))
+            else:
+                positive.add(value)
+                spans.append(match)
+    if len(positive) == 1:
+        return positive.pop(), tuple(spans)
+    if not positive and len(negated) == 1:
+        return "!" + negated.pop(), tuple(spans)
+    return "", tuple(spans)
+
+
 def wants_family(folded):
     return re.search(_FAMILY, folded) is not None
 
@@ -676,6 +717,9 @@ def _extract_filters(folded, original):
         if mileage is not None:
             break
         match = re.search(pattern, unconsumed)
+        if match and re.match(r"\s*(?:K[mM]|kM)(?![A-Za-z0-9])",
+                              original[match.end(2) if match.group(2) else match.end(1):match.end()]):
+            continue  # "prešao do 15000 KM": a capital K is money, not a mileage
         if match and all(mask[i] for i in range(match.start(1), match.end(1))):
             candidate = _amount(match.group(1), match.group(2), MILEAGE_RANGE)
             if candidate:
@@ -716,8 +760,8 @@ def _extract_filters(folded, original):
             consume(match)
             break
 
-    fuel, fuel_spans = _attribute(folded, _FUELS)
-    gearbox, gearbox_spans = _attribute(folded, _GEARBOXES)
+    fuel, fuel_spans = _signed_attribute(folded, _FUELS)
+    gearbox, gearbox_spans = _signed_attribute(folded, _GEARBOXES)
     for match in (list(re.finditer(_FAMILY, folded)) + list(re.finditer(_INCLUDE_OLD, folded))
                   + list(re.finditer(_LIQUID, folded)) + list(re.finditer(_NEW_CARS, folded))
                   + list(re.finditer(_DEALS, folded)) + list(re.finditer(_BODY, folded))
@@ -1247,15 +1291,21 @@ _TITLES = (
      "family": "for a family", "old": "incl. older", "lowkm": "low mileage", "suggest": "Data-based shortlist",
      "liquidity": "⏱ Fastest to disappear from our search", "new": "incl. new", "deals": "🏷 Good deals",
      "cheapest": "cheapest first",
-     "fuel": {"diesel": "diesel", "petrol": "petrol", "hybrid": "hybrid", "electric": "electric", "lpg": "LPG"},
-     "gearbox": {"automatic": "automatic", "manual": "manual"}},
+     "fuel": {"diesel": "diesel", "petrol": "petrol", "hybrid": "hybrid", "electric": "electric", "lpg": "LPG",
+              "!diesel": "not diesel", "!petrol": "not petrol", "!hybrid": "not hybrid",
+              "!electric": "not electric", "!lpg": "not LPG"},
+     "gearbox": {"automatic": "automatic", "manual": "manual", "!automatic": "not automatic",
+                 "!manual": "not manual"}},
     {"trends": "Zabilježene promjene tražene cijene · zadnjih ", "trends_unit": "dana",
      "budget": "Nedavno viđeno do ", "find": "Viđeni oglasi", "upto": "do ", "from": "od ",
      "family": "za porodicu", "old": "i stariji", "lowkm": "malo kilometara", "suggest": "Uža lista na osnovu podataka",
      "liquidity": "⏱ Najbrže nestaju iz naše pretrage", "new": "i novi", "deals": "🏷 Dobre prilike",
      "cheapest": "prvo najjeftiniji",
-     "fuel": {"diesel": "dizel", "petrol": "benzin", "hybrid": "hibrid", "electric": "električni", "lpg": "LPG"},
-     "gearbox": {"automatic": "automatik", "manual": "manuelni"}},
+     "fuel": {"diesel": "dizel", "petrol": "benzin", "hybrid": "hibrid", "electric": "električni", "lpg": "LPG",
+              "!diesel": "ne dizel", "!petrol": "ne benzin", "!hybrid": "ne hibrid",
+              "!electric": "ne električni", "!lpg": "ne LPG"},
+     "gearbox": {"automatic": "automatik", "manual": "manuelni", "!automatic": "ne automatik",
+                 "!manual": "ne manuelni"}},
 )
 _DASH = r"\s*[–—-]\s*"
 
@@ -1487,6 +1537,32 @@ _VAGUE = (r"\b(?:pouzdan\w*|reliable|dependable|nice|lijep\w*|dobar auto|good ca
           r"stedljiv\w*|economical|something|nesto|sporty|sigurn\w*|safe)\b")
 VAGUE_MAX_WORDS = 8
 _FORECAST = r"\b(?:will|predict\w*|forecast\w*|going to|next (?:year|month|week)|prognoz\w*|hoce li|budu[cć]\w*)\b"
+EUR_KM_RATE = 1.95583  # the fixed peg of the convertible mark
+_EUR_AMOUNT = re.compile(
+    rf"(?:€\s*{_AMOUNT}|(?<![0-9.,]){_AMOUNT}\s*(?:€|(?:eur|eura|euro|eure|eurima|euros|evra|evro|evre|evri|evrima)(?![a-z])))")
+
+
+def _eur_to_km(original):
+    """(text with euro amounts written as KM, [(eur, km)]) at the fixed peg, or None when the message has no
+    euro amount or names another currency ("dolara", "USD")."""
+    folded = fold(original)
+    if re.search(r"\b(?:usd|dollars?|dolar\w*)\b|\$", folded):
+        return None
+    pairs, out, last = [], [], 0
+    for match in _EUR_AMOUNT.finditer(folded):  # fold keeps one letter each, so offsets match the original
+        groups = match.groups()
+        number, thousand = (groups[0], groups[1]) if groups[0] else (groups[2], groups[3])
+        amount = _amount(number, thousand, (1, 10_000_000))
+        if not amount:
+            continue
+        km = int(round(amount * EUR_KM_RATE / 10) * 10)
+        pairs.append((amount, km))
+        out.append(original[last:match.start()] + f"{km} KM")
+        last = match.end()
+    text_km = "".join(out) + original[last:]
+    return (text_km, pairs) if pairs else None
+
+
 _CURRENCY = (r"\b(?:eur|eura|euro|eure|eurima|euros|evra|evro|evre|evri|evrima|usd|dollars?|dolar\w*)\b|[€$]")
 _ACK = r"^(?:thanks|thank you|thx|ty|ok|okay|hvala|super|great|nice|cool|sjajno)\W*$"
 _ACK_CORE = frozenset("thanks thank thx ty tnx ok okay okej oke hvala fala hvalaa super great nice cool sjajno odlicno "
@@ -1508,7 +1584,9 @@ def is_acknowledgement(folded):
 _SUGGEST = (r"\b(?:suggest\w*|recommend\w*|preporuc\w*|should i buy|what to buy|what (?:car|cars) (?:should|to)|"
             r"which car|best (?:buy|value|deal|car)s?|worth buying|smartest|najpametnij\w*|pametno\w*|"
             r"sta (?:da )?kupi\w*|sta kupiti|koji auto|najbolje (?:se )?prodaj\w*|najtrazenij\w*|"
-            r"best sell\w*|what sells|sells? best|popular)\b")
+            r"best sell\w*|what sells|sells? best|popular|"
+            r"najvise\s+(?:se\s+)?(?:oglasava\w*|oglasen\w*|prodaj\w*|prodav\w*)|najcesc\w*|najzastupljenij\w*|"
+            r"najvise oglasa|most (?:listed|common|frequent\w*|advertised))\b")
 _ADVICE = r"\b(?:should i buy|what (?:car|to buy)|which car|recommend\w*|best (?:car|deal)s?|worth buying|preporuc\w*|koji auto|sta kupiti|sta da kupim)\b"
 _WHICH_MODEL = (r"\bkoj\w*\s+(?:(?:su|je|bi|da)\s+)?(?:model\w*|auto\w*|kola|marku|marke)\b|"
                 r"\bwhich\s+(?:models?|cars?)\b")
@@ -1610,6 +1688,35 @@ def _model_search(rest, named):
 
 
 CORRECTABLE = frozenset({"find", "suggest", "liquidity", "deals"})
+# Lookups the bot remembers so a bare refinement ("a benzin?", "a do 8000 KM") keeps their model and years.
+LOOKUP_KINDS = frozenset({"price_check", "model_stats", "mileage_stats", "compare"})
+
+
+def continue_lookup(context, intent):
+    """A refinement that names no model, said after a price check, model summary or compare, keeps that model.
+
+    "koliko kosta golf 7 2016" then "a benzin?" is the same lookup with petrol, never every petrol car. A price
+    or mileage bound turns a price check / summary into a listing search for the model (a price check's own
+    price is the asking price, not a cap); a compare keeps both sides and shares the new bounds. ``intent`` is
+    returned unchanged when it is not such a refinement."""
+    if context is None or context.kind not in LOOKUP_KINDS or intent.kind != "find":
+        return intent
+    new = intent.filters
+    if new.search or intent.offset or new.is_empty() or new.family or new.include_old:
+        return intent
+    base = context.filters
+    if context.kind == "compare":
+        if not context.labels:
+            return intent
+        shared = replace(merge_filters(replace(base, search=""), new), search="")
+        return Intent("compare", shared, labels=context.labels, note="followup")
+    if not base.search:
+        return intent
+    merged = merge_filters(base, new)
+    if (context.kind == "model_stats" or new.budget or new.price_min or new.mileage_max or new.mileage_min
+            or new.low_km):
+        return Intent("find", merged, note="followup")
+    return replace(context, filters=merged, note="followup")
 
 
 def stated_filters(text_value, context=None):
@@ -1915,6 +2022,16 @@ def _parse_question(text_value, context=None, _restating=False):
     if re.search(_FORECAST, folded):
         return Intent("unsupported", note="forecast")
     if re.search(_CURRENCY, folded):
+        converted = _eur_to_km(original)
+        if converted is None:
+            return Intent("clarify", note="currency")
+        text_km, pairs = converted
+        label = "eur:" + ":".join(f"{eur}:{km}" for eur, km in pairs[:1])
+        if re.search(r"\b(?:koliko|how much)\b.*\b(?:u|in)\s+(?:km|bam|maraka|konvertibilnih)\b", folded):
+            return Intent("clarify", note="convert", labels=(label,))  # "koliko je 10000 eura u KM"
+        intent = _parse_question(text_km, context, _restating=_restating)
+        if intent.kind in {"find", "suggest", "liquidity", "deals", "compare", "price_check", "model_stats"}:
+            return replace(intent, labels=intent.labels + (label,))
         return Intent("clarify", note="currency")
 
     years = _stated_years(folded)

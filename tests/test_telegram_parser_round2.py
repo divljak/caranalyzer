@@ -145,8 +145,15 @@ class AmountTests(unittest.TestCase):
         self.assertEqual(("golf", 8000, 2008), (lambda f: (f.search, f.budget, f.year_min))(read("golf 6 do 8 soma")[1]))
         self.assertEqual(15000, read("Golf do 15 soma")[1].budget)
 
-    def test_eura_and_evra_ask_for_km_like_eur(self):
-        for message in ("passat do 10 hiljada eura", "octavia do 12k evra", "passat do 8000 evra", "golf do 10000 €"):
+    def test_eura_and_evra_are_converted_like_eur(self):
+        # QA round 3: euro amounts are converted at 1 EUR = 1,95583 KM (see tests/test_telegram_qa_round3.py)
+        for message, km in (("passat do 10 hiljada eura", 19_560), ("octavia do 12k evra", 23_470),
+                            ("passat do 8000 evra", 15_650), ("golf do 10000 €", 19_560)):
+            intent = parse_question(message)
+            self.assertEqual(("find", km), (intent.kind, intent.filters.budget), message)
+
+    def test_dollars_still_ask_for_km(self):
+        for message in ("passat do 10 hiljada dolara", "golf do 10000 usd"):
             intent = parse_question(message)
             self.assertEqual(("clarify", "currency"), (intent.kind, intent.note), message)
 
