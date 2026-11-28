@@ -10,7 +10,7 @@ VPS  car-analyzer-dispatch.timer  08:15 Europe/Sarajevo
  └─ /usr/local/bin/car-analyzer-dispatch collect
      └─ POST /repos/divljak/caranalyzer/actions/workflows/daily-collect.yml/dispatches
 GitHub Actions  .github/workflows/daily-collect.yml  (ubuntu-24.04, ≤40 min)
- ├─ build Dockerfile.collector (pinned Debian Chromium + chromedriver)
+ ├─ build Dockerfile.collector (unpinned Debian Chromium + chromedriver)
  ├─ loopback test of the PIK markup in that Chromium (no network)
  ├─ scripts/github_collector_verification.py --collect
  │   └─ container: scripts/direct_collector.py → run_website_sync.sync()
