@@ -194,6 +194,14 @@ class GibberishTests(unittest.TestCase):
                          .filters.search)
         self.assertEqual("golf", parse_question("golf do 15000 KM").filters.search)
 
+    def test_a_make_outside_the_typo_catalogue_is_kept_in_a_sentence(self):
+        # #63 dropped these as "unknown words", so the price check asked "Which model and year?" instead of saying
+        # honestly that there are no comparable listings
+        for message, search in (("koliko košta Lamborghini Urus 2020", "lamborghini urus"),
+                                ("is this a good price: Lada Niva 2017 9000 KM", "lada niva")):
+            intent = parse_question(message)
+            self.assertEqual(("price_check", search), (intent.kind, intent.filters.search), message)
+
 
 def fold_word(message):
     return message.split()[0]

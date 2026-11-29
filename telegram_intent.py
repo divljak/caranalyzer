@@ -998,9 +998,10 @@ UNKNOWN_WORDS_MIN_SENTENCE = 4  # words; a short message ("Kuga", "renault astre
 def _drop_unknown_words(tokens, original):
     """In a sentence, leftover words that match no make / model (even fuzzily) are never a model:
     "hajde uzmemo obzir", "platformi prelazi". A single word ("mg", "merc") or a short message keeps its
-    words for the database search: it may be an alias or a model the catalogue lacks."""
+    words for the database search: it may be an alias or a model the catalogue lacks. A make or model the typo
+    catalogue lacks but people search ("koliko košta Lamborghini Urus 2020", "Lada Niva 2017") is a name too."""
     if len(tokens) >= 2 and len(original.split()) >= UNKNOWN_WORDS_MIN_SENTENCE and not any(
-            _is_catalog_word(token) for token in tokens):
+            _is_catalog_word(token) or (len(fold(token)) >= 3 and fold(token) in _OTHER_NAMES) for token in tokens):
         return []
     return tokens
 
