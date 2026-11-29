@@ -239,7 +239,9 @@ razmatramo gledamo gledajmo gledati platforma platforme platformi platformu plat
 prelazila prelazio prelazilo prelaze premasuje premasi prekoracuje najprodavanije najprodavaniji najprodavanija
 ide idu recimo npr naprimjer znaci dakle sada sad tada opet ponovo onako ovdje ukljucujuci uracunaj uracunati
 bot bote botu botic nemoj nemojte nemam nemamo necu nista smije smiju smjeti prije poslije posle
-""".split())
+tih tim tima ovih ovim ovima onih onim onima njih njima njihov njihova njihove njihovih toga tome navedenih
+those these them
+""".split())  # "a koji je od tih najpouzdaniji": pronouns that point at the results, never a model
 
 # Words that start a question or describe a price, never part of a make or model ("prosječno",
 # "najjeftiniji", "normalna"): dropped from the search text whatever their ending.
@@ -996,9 +998,10 @@ UNKNOWN_WORDS_MIN_SENTENCE = 4  # words; a short message ("Kuga", "renault astre
 def _drop_unknown_words(tokens, original):
     """In a sentence, leftover words that match no make / model (even fuzzily) are never a model:
     "hajde uzmemo obzir", "platformi prelazi". A single word ("mg", "merc") or a short message keeps its
-    words for the database search: it may be an alias or a model the catalogue lacks."""
+    words for the database search: it may be an alias or a model the catalogue lacks. A make or model the typo
+    catalogue lacks but people search ("koliko košta Lamborghini Urus 2020", "Lada Niva 2017") is a name too."""
     if len(tokens) >= 2 and len(original.split()) >= UNKNOWN_WORDS_MIN_SENTENCE and not any(
-            _is_catalog_word(token) for token in tokens):
+            _is_catalog_word(token) or (len(fold(token)) >= 3 and fold(token) in _OTHER_NAMES) for token in tokens):
         return []
     return tokens
 
@@ -1030,16 +1033,40 @@ def _looks_like_a_name(folded):
     return len(folded) <= 3 or any(char.isdigit() for char in folded) or _name_known(folded)
 
 
+_KEY_ROWS = ("qwertzuiop", "qwertyuiop", "asdfghjkl", "yxcvbnm", "zxcvbnm")
+
+
+def is_gibberish(token):
+    """"asdfg", "qwertz", "sdfsdf", "xkcdq": a keyboard run, a repeated chunk or a word with almost no vowels.
+
+    Such a word is not conversation to drop silently ("limit 10k KM za auto"): it is searched, so the answer
+    says honestly that it matches no make or model instead of answering a different question."""
+    folded = fold(token)
+    if len(folded) < 4 or not folded.isalpha() or folded in _STOPWORDS or folded in MAKE_MODELS \
+            or folded in _KNOWN_MODELS or folded in _OTHER_NAMES:
+        return False
+    if any(folded in row or folded[::-1] in row for row in _KEY_ROWS):
+        return True
+    half = len(folded) // 2
+    if len(folded) % 2 == 0 and folded[:half] == folded[half:] and len(set(folded)) > 1:
+        return True  # "asdasd", "sdfsdf"
+    return len(folded) >= 5 and sum(char in "aeiouy" for char in folded) / len(folded) < 0.2
+
+
 def drop_noise_words(tokens, filters, folded):
     """With a hard filter (price, year, mileage, fuel, gearbox, body) and no word that could be a make or model,
     the leftover words are conversation ("limit 10k KM za auto", "najpouzdaniji dizel do 15k", "4x4 do 15k"):
     nothing to search by, so the filters alone run. A real or unlisted-but-plausible name keeps every word
-    ("mg do 9000 KM", "merc do 15000 KM", "lexus do 20000 KM"); no filter keeps them all too."""
+    ("mg do 9000 KM", "merc do 15000 KM", "lexus do 20000 KM"); no filter keeps them all too. A message whose
+    only leftover is keyboard mash ("asdfg do 5000 KM", "qwertz do 5000 KM") keeps it too, so the answer says it
+    matches no car instead of quietly answering a budget search (or the previous model) without it."""
     if not tokens:
         return tokens
     if not (filters.numeric() or filters.fuel or filters.transmission or re.search(_BODY, folded)):
         return tokens
     if any(_looks_like_a_name(fold(token)) for token in tokens if fold(token) not in _DRIVE_WORDS):
+        return tokens
+    if all(is_gibberish(token) for token in tokens):
         return tokens
     return []
 
@@ -1225,18 +1252,47 @@ _FOLLOWUP_CUE = re.compile(
     r"^(?:and|also|what about|how about|and what about|a sta je sa|sta sa|a|i|only|just|isto|same)\b", re.I)
 
 
+# "a koji je od tih najjeftiniji", "koji od njih", "which of these": the question is about the results just shown.
+OF_THOSE = re.compile(r"\b(?:od|iz|medju|medu|izmedju|izmedu|of|among|between)\s+(?:tih|ovih|onih|njih|them|those|these)\b|"
+                      r"\bkoj\w*\s+(?:je\s+|su\s+|bi\s+)?od\s+(?:njih|tih|ovih|onih)\b")
+# Words that ask a new, general question ("daj mi nešto do 3 soma", "neki dobar auto za 4 soma", "šta ima do
+# 10k"), so the last model is not carried into it. "a nešto jeftinije?", "neki drugi model" and "ima li nešto sa
+# automatikom" (about the cars just shown) stay follow-ups.
+_FRESH_START = re.compile(r"\b(?:auto|auta|automobil\w*|kola|vozilo|car|cars|bilo koj\w*|bilo sta)\b|"
+                          r"\bdaj(?:te)?\s+(?:mi\s+|nam\s+)?nesto\b|^(?:sta|what)\s+ima\b")
+_LEADING_ACK = re.compile(r"^(?:hvala|fala|ok|okej|oke|super|dobro|u redu|odlicno|thanks|thank you|thx)\b\W*(?=\w)",
+                          re.I)
+
+
+def opens_as_followup(text_value):
+    """True when a message opens like a refinement ("a dizel?", "samo dizel", "i do 2018", "hvala, a ...").
+
+    In a group this explicit cue is required before the person's previous question is reused: a bare "od 2018"
+    there may be meant for someone else."""
+    original = strip_places(strip_mentions((text_value or "")[:MAX_QUESTION]).strip())[0]
+    original = _LEADING_ACK.sub("", original)
+    cue = _FOLLOWUP_CUE.match(original) or re.match(r"^(?:samo|jos|ali)\b", fold(original))
+    return bool(cue or OF_THOSE.search(fold(original))) and looks_like_followup(text_value)
+
+
 def looks_like_followup(text_value):
     """True when a message reads as a refinement of the previous answer.
 
-    Used only for the best-effort memory of a private chat: filter-only messages
-    ("from 2018", "under 12000") or ones opening with "what about ...".
+    Used only for the best-effort memory of a chat: filter-only messages ("from 2018", "under 12000"), ones
+    opening with "what about ..." (also after a "hvala, ..."), and questions about "those" results. A message
+    that asks a new general question ("neki auto do 4 soma") is not one, unless it moves a bound ("nešto
+    jeftinije").
     """
     original = strip_places(strip_mentions((text_value or "")[:MAX_QUESTION]).strip())[0]
+    original = _LEADING_ACK.sub("", original)
     folded = fold(original)
-    if _FOLLOWUP_CUE.match(original) or re.search(_MORE, folded):
+    if _FOLLOWUP_CUE.match(original) or re.search(_MORE, folded) or OF_THOSE.search(folded):
         return True
     if re.search(r"^(?:ajde\s+|hajde\s+)?(?:compare|uporedi\w*|usporedi\w*|poredi\w*)\b", folded):
         return True  # "uporedi sa octaviom": with the car just searched
+    if (_FRESH_START.search(folded) and not re.search(_RELATIVE, folded)
+            and not re.search(r"\b(?:ist[aeiou]|taj|ovaj|onaj|tog|tom|same|this|that)\b", folded)):
+        return False  # "isti auto samo benzin", "taj auto ali dizel" still point at the car just shown
     filters, rest = _extract_filters(folded, original)
     if drop_noise_words(_search_tokens(rest), filters, folded):
         return False
@@ -1586,7 +1642,9 @@ _SUGGEST = (r"\b(?:suggest\w*|recommend\w*|preporuc\w*|should i buy|what to buy|
             r"sta (?:da )?kupi\w*|sta kupiti|koji auto|najbolje (?:se )?prodaj\w*|najtrazenij\w*|"
             r"best sell\w*|what sells|sells? best|popular|"
             r"najvise\s+(?:se\s+)?(?:oglasava\w*|oglasen\w*|prodaj\w*|prodav\w*)|najcesc\w*|najzastupljenij\w*|"
-            r"najvise oglasa|most (?:listed|common|frequent\w*|advertised))\b")
+            r"najvise oglasa|most (?:listed|common|frequent\w*|advertised)|"
+            r"(?:listed|advertised|posted|sold|for sale) (?:the )?most|"
+            r"kojih\s+(?:\w+\s+){0,2}ima\s+najvise|ima\s+najvise\s+(?:oglasa|na prodaju))\b")
 _ADVICE = r"\b(?:should i buy|what (?:car|to buy)|which car|recommend\w*|best (?:car|deal)s?|worth buying|preporuc\w*|koji auto|sta kupiti|sta da kupim)\b"
 _WHICH_MODEL = (r"\bkoj\w*\s+(?:(?:su|je|bi|da)\s+)?(?:model\w*|auto\w*|kola|marku|marke)\b|"
                 r"\bwhich\s+(?:models?|cars?)\b")
@@ -1699,12 +1757,17 @@ def continue_lookup(context, intent):
     or mileage bound turns a price check / summary into a listing search for the model (a price check's own
     price is the asking price, not a cap); a compare keeps both sides and shares the new bounds. ``intent`` is
     returned unchanged when it is not such a refinement."""
-    if context is None or context.kind not in LOOKUP_KINDS or intent.kind != "find":
+    if context is None or intent.kind != "find":
         return intent
     new = intent.filters
     if new.search or intent.offset or new.is_empty() or new.family or new.include_old:
         return intent
     base = context.filters
+    if context.kind == "clarify" and context.note == "short_number" and base.search:
+        # "golf 20" -> "Šta znači 20?" -> "2015" / "20k KM": that answer, for the Golf
+        return Intent("find", merge_filters(base, new), note="followup")
+    if context.kind not in LOOKUP_KINDS:
+        return intent
     if context.kind == "compare":
         if not context.labels:
             return intent
@@ -1877,6 +1940,28 @@ def _relative_followup(folded, filters, context):
     if re.search(_USED, folded) and base.new_ok:
         return Intent(kind, replace(merge_filters(base, filters), new_ok=False), days=context.days)
     return None
+
+
+_FEWEST_KM = r"\b(?:najmanj\w*\s+(?:km|kms|kilometr\w*|kilometar\w*|kilometraz\w*|presao|presla|presli|predjen\w*|predeno)|lowest mileage|fewest (?:km|miles|kilometers))\b"
+
+
+def _pick_from_results(folded, filters, context):
+    """"a koji je od tih najjeftiniji / najpouzdaniji / bolji": a question about the results just shown.
+
+    Cheapest or lowest mileage is the same search sorted that way (the shown model, budget and years are kept).
+    Anything the listings cannot tell (reliability, "better") is refused honestly, with the same scope kept so a
+    button can still sort it. Never searched as a car called "tih"."""
+    previous = context if context is not None and context.kind in CORRECTABLE else None
+    if previous is None:
+        return Intent("unsupported", note="judge")
+    merged = merge_filters(previous.filters, filters)
+    if re.search(r"\b(?:najjeftin\w*|jeftinij\w*|cheapest|cheaper)\b", folded):
+        if previous.kind == "deals":
+            return Intent("deals", merged, days=previous.days, labels=("cheapest",))
+        return Intent("find", replace(merged, cheapest=True, low_km=False))
+    if re.search(_FEWEST_KM, folded) or filters.low_km:
+        return Intent("find", replace(merged, low_km=True, cheapest=False))
+    return Intent("unsupported", merged, note="judge")
 
 
 def _last_clause(text_value, context=None):
@@ -2121,6 +2206,9 @@ def _parse_question(text_value, context=None, _restating=False):
         if named:  # "prati golf 7", "zaprati mi passat do 15000": the model is followed (bounds are not part of it)
             return Intent("follow", Filters(search=named))
         return Intent("following")
+
+    if OF_THOSE.search(folded) and not filters.search:
+        return _pick_from_results(folded, filters, context)  # "a koji je od tih najjeftiniji / najpouzdaniji"
 
     relative = _relative_followup(folded, filters, context)
     if relative is not None:

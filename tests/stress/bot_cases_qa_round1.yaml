@@ -1,0 +1,219 @@
+# QA fix round 1 (29 Nov 2026, conversation simulation of 94 chats on main after #64/#66). Ids "v2-qr1-...".
+# R1 "od tih" pronouns, R2 most-listed wording after a search, R3 keyboard mash + budget, negated fuel / gearbox,
+# follow-ups that keep the model (compare, price check, "golf 20" answered, group "a dizel?"), and new general
+# questions that must not inherit the last model.
+cases:
+- id: v2-qr1-r1-reliable
+  category: qa_round1
+  impact: silent
+  title: "'a koji je od tih najpouzdaniji?' refuses honestly, never searches a car called 'tih'"
+  turns:
+    - say: 'imam 6000 KM, sta mogu kupiti'
+      expect: {intent: find, filters: {budget: 6000}}
+    - say: 'a koji je od tih najpouzdaniji?'
+      expect: {intent: unsupported, note: judge, reply_lacks: ['tih'], reply_has_any: ['pouzdan', 'reliable'],
+               buttons_have_any: ['najjeftiniji', 'cheapest']}
+    - say: 'samo dizel'
+      expect: {intent: find, filters: {search: '', budget: 6000, fuel: diesel}}
+
+- id: v2-qr1-r1-cheapest
+  category: qa_round1
+  impact: silent
+  title: "'a koji je od tih najjeftiniji' is the same search, cheapest first"
+  turns:
+    - say: 'golf do 10000 KM'
+      expect: {intent: find, filters: {search: golf, budget: 10000}}
+    - say: 'a koji je od tih najjeftiniji'
+      expect: {intent: find, filters: {search: golf, budget: 10000, cheapest: true}, search_lacks: ['tih']}
+
+- id: v2-qr1-r1-thanks-better
+  category: qa_round1
+  impact: silent
+  title: "'hvala, a koji je od tih bolji' after a search: honest refusal with the scope kept for the buttons"
+  turns:
+    - say: 'golf do 10000 KM'
+      expect: {intent: find}
+    - say: 'hvala, a koji je od tih bolji'
+      expect: {intent: unsupported, note: judge, filters: {search: golf, budget: 10000}, reply_lacks: ['tih']}
+
+- id: v2-qr1-r1-fresh
+  category: qa_round1
+  impact: visible
+  title: "'a koji je od tih najpouzdaniji?' in a fresh chat: a refusal, not a search"
+  turns:
+    - say: 'a koji je od tih najpouzdaniji?'
+      expect: {intent: unsupported, note: judge, reply_lacks: ['tih']}
+
+- id: v2-qr1-r2-most-listed
+  category: qa_round1
+  impact: silent
+  title: "'najviše oglašavaju do 30k KM' after a Golf search is the most-listed answer, not Golfs"
+  turns:
+    - say: 'golf do 12000 KM'
+      expect: {intent: find, filters: {search: golf}}
+    - say: 'koja se auta najviše oglašavaju do 30k KM'
+      expect: {intent: suggest, filters: {search: '', budget: 30000}}
+
+- id: v2-qr1-r2-most-common
+  category: qa_round1
+  impact: silent
+  title: "'koji su najčešći modeli do 15000 KM' after a Golf search"
+  turns:
+    - say: 'golf do 12000 KM'
+      expect: {intent: find}
+    - say: 'koji su najčešći modeli do 15000 KM'
+      expect: {intent: suggest, filters: {search: '', budget: 15000}}
+
+- id: v2-qr1-r2-english
+  category: qa_round1
+  impact: silent
+  title: "'which cars are listed the most under 20k' after a search"
+  turns:
+    - say: 'golf do 12000 KM'
+      expect: {intent: find}
+    - say: 'which cars are listed the most under 20k'
+      expect: {intent: suggest, filters: {search: '', budget: 20000}}
+
+- id: v2-qr1-r3-asdfg
+  category: qa_round1
+  impact: silent
+  title: "'asdfg do 5000 KM' after a search says it matches no car instead of reusing the search"
+  turns:
+    - say: 'golf glumac do 10000 KM'
+      expect: {intent: find}
+    - say: 'asdfg do 5000 KM'
+      expect: {intent: find, filters: {search: asdfg, budget: 5000}, reply_has_any: ['ne poklapa', 'does not match', "doesn't match"]}
+
+- id: v2-qr1-r3-qwertz
+  category: qa_round1
+  impact: silent
+  title: "'qwertz do 5000 KM' after a Golf search is not 'golf do 5000 KM'"
+  turns:
+    - say: 'golf do 10000 KM'
+      expect: {intent: find}
+    - say: 'qwertz do 5000 KM'
+      expect: {intent: find, filters: {search: qwertz, budget: 5000}}
+
+- id: v2-qr1-r3-guard-limit
+  category: qa_round1
+  impact: guard
+  title: "#64 guard: real leftover words with a filter are still dropped ('limit 10k KM za auto')"
+  turns:
+    - say: 'limit 10k KM za auto'
+      expect: {intent: find, filters: {search: '', budget: 10000}}
+
+- id: v2-qr1-neg-standalone
+  category: qa_round1
+  impact: silent
+  title: "'ne želim automatik' and 'bez dizela' with no model exclude the value"
+  turns:
+    - say: 'ne želim automatik'
+      expect: {intent: find, filters: {transmission: '!automatic'}}
+    - say: 'bez dizela'
+      expect: {intent: find, filters: {fuel: '!diesel'}}
+
+- id: v2-qr1-neg-model
+  category: qa_round1
+  impact: silent
+  title: "'golf bez automatika' / 'golf nije dizel' exclude, never select, the value"
+  turns:
+    - say: 'golf bez automatika'
+      expect: {intent: find, filters: {search: golf, transmission: '!automatic'}}
+    - say: 'golf nije dizel'
+      expect: {intent: find, filters: {search: golf, fuel: '!diesel'}}
+
+- id: v2-qr1-compare-fuel
+  category: qa_round1
+  impact: silent
+  title: "'golf 6 ili passat b6' then 'samo dizel' compares the same two with diesel"
+  turns:
+    - say: 'golf 6 ili passat b6'
+      expect: {intent: compare}
+    - say: 'samo dizel'
+      expect: {intent: compare, filters: {fuel: diesel}, labels_has: ['golf 6', 'passat b6']}
+
+- id: v2-qr1-price-check-fuel
+  category: qa_round1
+  impact: silent
+  title: "'koliko kosta golf 7 2016' then 'a benzin?' keeps the Golf"
+  turns:
+    - say: 'koliko kosta golf 7 2016'
+      expect: {intent: price_check}
+    - say: 'a benzin?'
+      expect: {intent: price_check, filters: {search: golf, fuel: petrol}}
+
+- id: v2-qr1-short-year
+  category: qa_round1
+  impact: silent
+  title: "'golf 20' answered with '2015' searches Golf 2015 (that exact year)"
+  turns:
+    - say: 'golf 20'
+      expect: {intent: clarify, note: short_number}
+    - say: '2015'
+      expect: {intent: find, filters: {search: golf, year_min: 2015, year_max: 2015}}
+
+- id: v2-qr1-short-price
+  category: qa_round1
+  impact: silent
+  title: "'golf 20' answered with '20k KM' searches Golf up to 20.000 KM"
+  turns:
+    - say: 'golf 20'
+      expect: {intent: clarify, note: short_number}
+    - say: '20k KM'
+      expect: {intent: find, filters: {search: golf, budget: 20000, mileage_max: null}}
+
+- id: v2-qr1-group-fuel
+  category: qa_round1
+  chat: group
+  impact: silent
+  title: "group: 'a dizel?' after the same person's Golf search keeps the Golf"
+  turns:
+    - say: 'golf do 10000 KM'
+      expect: {intent: find, filters: {search: golf}}
+    - say: 'a dizel?'
+      expect: {intent: find, filters: {search: golf, budget: 10000, fuel: diesel}}
+
+- id: v2-qr1-group-other-person
+  category: qa_round1
+  chat: group
+  impact: guard
+  title: "group: another person's 'a dizel?' is not tied to someone else's Golf search"
+  turns:
+    - say: 'golf do 10000 KM'
+      expect: {intent: find}
+    - say: 'a dizel?'
+      user: 456
+      expect: {intent: clarify, note: model}
+
+- id: v2-qr1-group-bare-bound
+  category: qa_round1
+  chat: group
+  impact: guard
+  title: "group: a bare 'od 2018' (no 'a ...' cue) is not tied to the earlier search"
+  turns:
+    - say: 'golf do 10000 KM'
+      expect: {intent: find}
+    - say: 'od 2018'
+      expect: {intent: find, filters: {search: '', year_min: 2018}}
+
+- id: v2-qr1-fresh-question
+  category: qa_round1
+  impact: silent
+  title: "a new general question after a price check does not inherit the model"
+  turns:
+    - say: 'koliko košta pasat 2008 dizel'
+      expect: {intent: price_check}
+    - say: 'daj mi nesto do 3 soma'
+      expect: {intent: find, filters: {search: '', budget: 3000, fuel: ''}}
+    - say: 'jeftin auto za grad do 5 hiljada'
+      expect: {intent: find, filters: {search: '', budget: 5000}}
+
+- id: v2-qr1-fresh-guard
+  category: qa_round1
+  impact: guard
+  title: "'a nešto jeftinije?' is still a follow-up of the Golf search"
+  turns:
+    - say: 'golf do 10000 KM'
+      expect: {intent: find}
+    - say: 'a nešto jeftinije?'
+      expect: {intent: find, filters: {search: golf}, lt: {budget: 10000}}

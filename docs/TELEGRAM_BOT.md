@@ -474,8 +474,12 @@ response's `ledger` field says which one was used. Other database errors fail cl
 - Phrasing outside the parser's vocabulary gets the "can't answer" reply; widening it
   is a vocabulary change, not a model change. Fuel and transmission are not filters
   because collector coverage of those fields is unverified.
-- In the group a follow-up must reply to a bot answer. Private chats remember the last
-  answer for 30 minutes, best-effort.
+- In the group a follow-up either replies to a bot answer, or opens like one ("a dizel?", "samo dizel",
+  "i do 2018") while the bot is still listening to that person: then that person's last question is
+  refined. A bare "od 2018" in a group is never tied to an earlier question. Private chats remember the
+  last answer for 30 minutes, best-effort.
+- "Dobre prilike" never lists a price under 1.500 KM or under half the same model and year's median
+  (placeholder ads such as "1 KM"), so a deal is at most 50% under the median.
 - A plain model word that is not a real make or model (`joke`) is searched like any
   other and returns "No matching listings" with a hint.
 - Comparison is a broad label match over a 90-day observed cohort. It does not yet
