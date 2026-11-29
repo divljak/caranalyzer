@@ -1,6 +1,6 @@
 # Bot stress suite
 
-392 realistic Bosnian / Serbian / Croatian (and mixed, Cyrillic, English) questions and multi-turn conversations
+413 realistic Bosnian / Serbian / Croatian (and mixed, Cyrillic, English) questions and multi-turn conversations
 for the Garaža Telegram bot, with the expected intent, filters and behaviour for each. Fully offline: no
 Telegram, no Gemini, no database, no env or Supabase access (`harness.py`).
 
@@ -18,6 +18,11 @@ Telegram, no Gemini, no database, no env or Supabase access (`harness.py`).
   model years / "stariji od 2010" / "poslije 2015" / "15 godište", and unknown leftover words that became a model
   ("limit 10k KM za auto", "4x4 do 15k KM"), plus regression guards. Year bounds: "do 2018" includes 2018;
   "prije 2010" / "starije od 2010" mean 2009 and older, "poslije 2015" / "novije od 2015" mean 2016 and newer.
+
+- `bot_cases_qa_round1.yaml`: 21 cases from the 29 Nov 2026 conversation QA (fix round 1), ids `v2-qr1-...`:
+  "a koji je od tih najpouzdaniji / najjeftiniji" (never a car called "tih"), "najviše oglašavaju" after a search,
+  keyboard mash + budget ("asdfg do 5000 KM"), negated fuel / gearbox, follow-ups that keep the model (compare,
+  price check, "golf 20" answered with "2015" / "20k KM", group "a dizel?"), new general questions that do not.
 
 ```bash
 # a table of pass/fail per category + every failure with actual vs expected (exit 0)

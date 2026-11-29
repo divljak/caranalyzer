@@ -206,6 +206,7 @@ STRINGS = {
         "clarify_currency": "Prices in our database are asking prices in KM. Please give the amount in KM, e.g. “Golf under 15000 KM”.",
         "clarify_default": "I can't pick a car for you; I can only show what our database has observed.\n\nTell me a budget and, if you like, a model, year or mileage limit. For example:\n• Golf under 15000 KM\n• Octavia from 2016 under 150000 km\n• compare Golf vs Octavia",
         "unsupported_forecast": "I don't forecast prices or markets. I can only report what our database has observed, e.g. “trends last 30 days” or “how much is a Golf”.",
+        "unsupported_judge": "I can't tell which one is more reliable or better: the listings only give the asking price, model year and mileage. I can sort these by price or by mileage, or compare two models (“Golf vs Octavia”).",
         "unsupported_default": "I couldn't match that to something our database can answer, so I won't guess.\n\nI can answer questions about: status/freshness, latest finds, price changes (e.g. “trends last 30 days”), listings under a budget (“Golf under 15000 KM”), a model's asking prices (“how much is an Octavia”), and comparisons (“Golf vs Octavia”). Reply to one of my answers to refine it.",
         # latest
         "latest_none": "No collector run with observations is available.",
@@ -300,6 +301,7 @@ STRINGS = {
         "deals_h_cheapest": ", cheapest first",
         "deals_none": "No fresh listing is priced well below similar ones right now.",
         "deals_foot": "Asking prices, not sale prices; a low price can also mean a problem with the car. Check every ad. Not a recommendation.",
+        "deals_floor": "Ads under {floor} KM or under half the median are left out: they are usually placeholder prices (“1 KM”, “call”).",
         # a search that is unrealistic for the data
         "unreal_none": "Nothing like “{what}” exists in our data.",
         "unreal_cheapest": "The cheapest real match{scope} is {car} for {price}.",
@@ -307,6 +309,8 @@ STRINGS = {
         "unreal_scope_without_price": " ({what}, any price)",
         "unreal_scope_model": " ({what}, any year and price)",
         "btn_unreal": "🔎 {what}, any price",
+        "btn_cheapest_first": "💰 Cheapest first",
+        "btn_lowest_km": "🛣 Lowest mileage first",
         # compare like with like
         "compare_shared": "Same filters for both: {filters}",
         "compare_best_h": "Best listings (cheapest plausible, seen in the last 14 days):",
@@ -502,6 +506,7 @@ STRINGS = {
         "clarify_currency": "Cijene u našoj bazi su tražene cijene u KM. Navedi iznos u KM, npr. „Golf do 15000 KM“.",
         "clarify_default": "Ne mogu umjesto tebe birati auto; mogu samo pokazati šta je naša baza vidjela.\n\nReci mi budžet, a ako želiš i model, godište ili ograničenje kilometraže. Na primjer:\n• Golf do 15000 KM\n• Octavia od 2016 do 150000 km\n• uporedi Golf i Octavia",
         "unsupported_forecast": "Ne predviđam cijene niti tržište. Mogu samo reći šta je naša baza vidjela, npr. „trend zadnjih 30 dana“ ili „koliko košta Golf“.",
+        "unsupported_judge": "Ne mogu reći koji je pouzdaniji ili bolji: iz oglasa imam samo traženu cijenu, godište i kilometražu. Mogu ih poredati po cijeni ili po kilometraži, ili uporediti dva modela („Golf vs Octavia“).",
         "unsupported_default": "To ne mogu povezati s nečim na šta naša baza može odgovoriti, pa neću nagađati.\n\nMogu odgovoriti na: stanje i svježinu podataka, najnovije oglase, promjene cijena (npr. „trend zadnjih 30 dana“), oglase do nekog budžeta („Golf do 15000 KM“), tražene cijene modela („koliko košta Octavia“) i poređenja („Golf vs Octavia“). Odgovori na neku od mojih poruka da je suziš.",
         "latest_none": "Nema prolaza kolektora sa zapažanjima.",
         "latest_title": "Zadnji prolaz sa zapažanjima · {status} · {when}",
@@ -591,6 +596,7 @@ STRINGS = {
         "deals_h_cheapest": ", prvo najjeftiniji",
         "deals_none": "Trenutno nijedan svjež oglas nije znatno jeftiniji od sličnih.",
         "deals_foot": "Tražene cijene, ne prodajne; niska cijena može značiti i problem s autom. Provjeri svaki oglas. Nije preporuka.",
+        "deals_floor": "Oglasi ispod {floor} KM ili ispod pola medijana nisu uključeni: to su obično lažne cijene („1 KM“, „pozovite“).",
         # a search that is unrealistic for the data
         "unreal_none": "Ništa poput „{what}“ ne postoji u našim podacima.",
         "unreal_cheapest": "Najjeftiniji stvarni oglas{scope} je {car} za {price}.",
@@ -598,6 +604,8 @@ STRINGS = {
         "unreal_scope_without_price": " ({what}, bilo koja cijena)",
         "unreal_scope_model": " ({what}, sva godišta i cijene)",
         "btn_unreal": "🔎 {what}, sve cijene",
+        "btn_cheapest_first": "💰 Prvo najjeftiniji",
+        "btn_lowest_km": "🛣 Prvo najmanje km",
         # compare like with like
         "compare_shared": "Isti filteri za oba: {filters}",
         "compare_best_h": "Najbolji oglasi (najjeftiniji vjerodostojni, viđeni u zadnjih 14 dana):",

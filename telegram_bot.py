@@ -41,6 +41,7 @@ from telegram_intent import (
     fold,
     hint_patterns,
     looks_like_followup,
+    opens_as_followup,
     parse_question,
     split_trim,
 )
@@ -1403,36 +1404,56 @@ _STANDOUT_ORDER = {"discount": "discount_pct DESC, r.mileage ASC, r.listing_id",
                    "price": "r.price ASC, discount_pct DESC, r.listing_id"}
 
 
+# A "good deal" is a real price: never under this (placeholder ads say "1 KM", "1.111 KM", "500 KM" and mean "call
+# me"), and never under half the same model and year's median (the compare's COMPARE_MIN_PRICE_SHARE rule: that is
+# a typo, a wreck or a placeholder). So a deal shows at most "50% under the median", never "100%".
+DEAL_MIN_PRICE = 1_500
+DEAL_MIN_PRICE_SHARE = 0.5
+# The listings a deal is measured against: priced, seen in the last 90 days, with a model year and a plausible
+# mileage, not a new car.
+_STANDOUT_BASE_WHERE = (f"""{_RECENT_WHERE} AND c.year IS NOT NULL AND {_KM} IS NOT NULL
+              AND NOT coalesce({_NEW_LIKE.format(p='c')}, false)""")
+
+
 def _standouts(connection, filters, days=None, limit=5, order="discount"):
-    """Listings priced well below the same model and year: at least 15% under that cohort's median,
-    mileage at or under its median, seen in the last ``days`` days. Used by the shortlist and "good deals"."""
+    """Listings priced well below the same model and year: at least 15% under that cohort's median (but not under
+    half of it, and at least DEAL_MIN_PRICE), mileage at or under its median, seen in the last ``days`` days.
+    Used by the shortlist and "good deals".
+
+    The candidate listings are read straight from ``car_listings`` (not from a CTE) so the planner knows how many
+    rows a fuel / gearbox / price filter keeps; the cohort medians are a materialized CTE computed once. Reading
+    the candidates from a CTE made PostgreSQL guess one row and re-aggregate every cohort for each candidate
+    (5-6 s on 7.8k listings for "šta da kupim do 20000 KM dizel")."""
     params = {**_bound_params(filters), "family": bool(filters.family), "family_re": FAMILY_REGEX,
               "search": filters.search or "", "pattern": _like_pattern(filters.search or ""),
               "days": days or SUGGEST_FRESH_DAYS, "limit": limit}
     return _all(connection, f"""
-          WITH recent AS (
-            SELECT c.listing_id, {_BASE_LABEL} AS label, {_LABEL_SQL} AS folded,
-              c.year, c.price, {_KM} AS mileage, c.last_verified_at, c.fuel_type, c.transmission
+          WITH cohort AS MATERIALIZED (
+            SELECT {_BASE_LABEL} AS label, c.year, count(*) AS n,
+              percentile_cont(.5) WITHIN GROUP (ORDER BY c.price) AS med_price,
+              percentile_cont(.5) WITHIN GROUP (ORDER BY {_KM}) AS med_km
             FROM car_listings c LEFT JOIN dealer_vehicle_labels l USING(listing_id)
-            WHERE {_RECENT_WHERE} AND c.year IS NOT NULL AND {_KM} IS NOT NULL
-              AND NOT coalesce({_NEW_LIKE.format(p='c')}, false)
-          ), cohort AS (
-            SELECT label, year, count(*) AS n,
-              percentile_cont(.5) WITHIN GROUP (ORDER BY price) AS med_price,
-              percentile_cont(.5) WITHIN GROUP (ORDER BY mileage) AS med_km
-            FROM recent WHERE label <> '' GROUP BY label, year
+            WHERE {_STANDOUT_BASE_WHERE}
+            GROUP BY 1, 2
             HAVING count(*) >= {SUGGEST_MIN_COHORT}
           )
           SELECT r.listing_id, r.label, r.year, r.price, r.mileage, r.last_verified_at, k.n, k.med_price,
             round((1 - CAST(r.price AS numeric) / CAST(k.med_price AS numeric)) * 100) AS discount_pct
-          FROM recent r JOIN cohort k ON k.label = r.label AND k.year = r.year
-          WHERE {_BOUNDS_WHERE.format(p='r')}
-            AND r.last_verified_at >= (now() AT TIME ZONE 'UTC') - interval '1 day' * CAST(:days AS integer)
+          FROM (
+            SELECT c.listing_id, {_BASE_LABEL} AS label, c.year, c.price, {_KM} AS mileage, c.last_verified_at
+            FROM car_listings c LEFT JOIN dealer_vehicle_labels l USING(listing_id)
+            WHERE {_STANDOUT_BASE_WHERE}
+              AND {_BOUNDS_WHERE.format(p='c')}
+              AND c.last_verified_at >= (now() AT TIME ZONE 'UTC') - interval '1 day' * CAST(:days AS integer)
+              AND c.price >= {DEAL_MIN_PRICE}
+              AND {_KM} > {NEW_CAR_MAX_KM}  -- "1 km" on a used car is a placeholder, not a low mileage
+              AND NOT coalesce({_KM_SUSPECT.format(p='c')}, false)
+              AND (NOT CAST(:family AS boolean) OR {_LABEL_SQL} ~ :family_re)
+              AND (CAST(:search AS text) = '' OR {_LABEL_SQL} LIKE :pattern ESCAPE '\\')
+          ) r JOIN cohort k ON k.label = r.label AND k.year = r.year
+          WHERE k.label <> ''
             AND r.price <= {SUGGEST_DISCOUNT} * k.med_price AND r.mileage <= k.med_km
-            AND r.price >= {MIN_REAL_PRICE} AND r.price >= {SUSPECT_PRICE_SHARE} * k.med_price
-            AND NOT coalesce({_KM_SUSPECT.format(p='r')}, false)
-            AND (NOT CAST(:family AS boolean) OR r.folded ~ :family_re)
-            AND (CAST(:search AS text) = '' OR r.folded LIKE :pattern ESCAPE '\\')
+            AND r.price >= {DEAL_MIN_PRICE_SHARE} * k.med_price
           ORDER BY {_STANDOUT_ORDER[order]} LIMIT CAST(:limit AS integer)
     """, params)
 
@@ -1535,7 +1556,7 @@ def deals_message(engine, filters, days=None, lang=DEFAULT_LANGUAGE, cheapest=Fa
         lines.append(t(lang, "deals_none"))
     if note:
         lines.extend(["", note])
-    lines.extend(["", t(lang, "deals_foot")])
+    lines.extend(["", t(lang, "deals_foot"), t(lang, "deals_floor", floor=_thousands(DEAL_MIN_PRICE))])
     return "\n".join(lines), [(item["listing_id"], item["year"], item["price"], item["label"]) for item in rows]
 
 
@@ -2024,7 +2045,21 @@ def clarify_message(note="", question="", lang=DEFAULT_LANGUAGE, labels=()):
 def unsupported_message(note="", lang=DEFAULT_LANGUAGE):
     if note == "forecast":
         return t(lang, "unsupported_forecast")
+    if note == "judge":
+        return t(lang, "unsupported_judge")
     return t(lang, "unsupported_default")
+
+
+def judge_choices(intent, lang=DEFAULT_LANGUAGE):
+    """Buttons under "I can't tell which is more reliable": the same results, cheapest first or lowest km first."""
+    scope = intent.filters
+    if scope.is_empty():
+        return example_choices(lang)
+    plain = replace(scope, cheapest=False, low_km=False)
+    row = tuple((label, data) for label, data in (
+        (t(lang, "btn_cheapest_first"), refine_callback(replace(plain, cheapest=True))),
+        (t(lang, "btn_lowest_km"), refine_callback(replace(plain, low_km=True)))) if data)
+    return Choices((row,)) if row else example_choices(lang)
 
 
 def latest_message(engine, lang=DEFAULT_LANGUAGE):
@@ -2397,9 +2432,10 @@ def _recall_budget(key):
 
 
 def _remember_scope(key, intent):
-    if intent.kind not in {"find", "trends", "suggest", "liquidity", "deals"} | LOOKUP_KINDS:
-        return
-    if intent.kind not in LOOKUP_KINDS:
+    asked = intent.kind == "clarify" and intent.note == "short_number" and intent.filters.search
+    if intent.kind not in {"find", "trends", "suggest", "liquidity", "deals"} | LOOKUP_KINDS and not asked:
+        return  # "golf 20" is remembered so the answer ("2015", "20k KM") keeps the Golf
+    if intent.kind not in LOOKUP_KINDS and not asked:
         _remember_budget(key, intent.filters.budget)
     now = time.monotonic()
     for stale in [k for k, (_, at) in _SCOPES.items() if now - at > SCOPE_TTL_SECONDS]:
@@ -2726,6 +2762,8 @@ def _answer_intent(engine, intent, config, lang=DEFAULT_LANGUAGE):
             return text_value, example_choices(lang)
         if intent.kind == "chitchat":
             return text_value, False  # small talk ("thanks") needs no buttons
+        if intent.kind == "unsupported" and intent.note == "judge" and not intent.reply:
+            return text_value, judge_choices(intent, lang)
         return text_value, example_choices(lang)
     return unsupported_message(intent.note, lang), example_choices(lang)
 
@@ -3299,8 +3337,10 @@ def _understand(text_value, message, scope_key, llm, history=None, lang=DEFAULT_
     context = reply_context(message)
     remembered = _recall_scope(scope_key) if scope_key else None
     correction = is_correction(text_value)
-    if chat_kind == "group" and not correction:
-        remembered = None  # in a group only a correction may reuse the person's previous question
+    if chat_kind == "group" and not correction and not (_in_conversation(scope_key) and opens_as_followup(text_value)):
+        # in a group the person's previous question is reused only for a correction or a refinement said while
+        # the bot is still listening to them ("golf do 10000 KM" ... "a dizel?"); memory is per person
+        remembered = None
     if context is None and remembered is not None and (correction or looks_like_followup(text_value)):
         context = remembered
     intent = continue_lookup(context, parse_question(text_value, context))

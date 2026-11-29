@@ -28,7 +28,8 @@ CASES_FILE = pathlib.Path(__file__).with_name("bot_cases.yaml")
 CASE_FILES = (CASES_FILE, pathlib.Path(__file__).with_name("bot_cases_v2.yaml"),
               pathlib.Path(__file__).with_name("bot_cases_year_rule.yaml"),
               pathlib.Path(__file__).with_name("bot_cases_filler_budget.yaml"),
-              pathlib.Path(__file__).with_name("bot_cases_audit_high.yaml"))
+              pathlib.Path(__file__).with_name("bot_cases_audit_high.yaml"),
+              pathlib.Path(__file__).with_name("bot_cases_qa_round1.yaml"))
 FILTER_KEYS = ("search", "budget", "price_min", "mileage_max", "mileage_min", "year_min", "year_max", "fuel",
                "transmission", "new_ok", "family", "low_km")
 
