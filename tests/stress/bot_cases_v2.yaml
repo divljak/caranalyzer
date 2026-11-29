@@ -304,7 +304,7 @@ cases:
   title: "'10 hiljada eura' is euros: ask or convert, never 10.000 KM with 'eura' as a model word"
   turns:
     - say: "passat do 10 hiljada eura"
-      expect: {intent: clarify, note: currency}
+      expect: {intent: find, filters: {budget: 19560}}  # converted at 1 EUR = 1,95583 KM (QA round 3)
 
 - id: v2-cur-evra-k
   category: currency_formats
@@ -312,7 +312,7 @@ cases:
   title: "'12k evra' (Serbian spelling)"
   turns:
     - say: "octavia do 12k evra"
-      expect: {intent: clarify, note: currency}
+      expect: {intent: find, filters: {budget: 23470}}  # converted at 1 EUR = 1,95583 KM (QA round 3)
 
 - id: v2-cur-euro-sign
   category: currency_formats
@@ -320,7 +320,7 @@ cases:
   title: "'12000€' asks for KM"
   turns:
     - say: "octavia 12000€"
-      expect: {intent: clarify, note: currency}
+      expect: {intent: find, filters: {budget: 23470}}  # converted at 1 EUR = 1,95583 KM (QA round 3)
 
 - id: v2-cur-dollar
   category: currency_formats

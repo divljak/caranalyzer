@@ -155,24 +155,24 @@ cases:
 
 - id: unit-eur
   category: price_vs_mileage
-  title: "price in EUR: ask about the currency, never read it as KM"
+  title: "price in EUR: converted to KM at the fixed peg"
   turns:
     - say: "Golf 7 do 10000 EUR"
-      expect: {intent: clarify, note: currency}
+      expect: {intent: find, filters: {budget: 19560}}  # converted at 1 EUR = 1,95583 KM (QA round 3)
 
 - id: unit-evra
   category: price_vs_mileage
   title: "price in 'evra'"
   turns:
     - say: "passat do 8000 evra"
-      expect: {intent: clarify, note: currency}
+      expect: {intent: find, filters: {budget: 15650}}  # converted at 1 EUR = 1,95583 KM (QA round 3)
 
 - id: unit-eura-symbol
   category: price_vs_mileage
   title: "price with the euro sign"
   turns:
     - say: "audi a4 do 12000€"
-      expect: {intent: clarify, note: currency}
+      expect: {intent: find, filters: {budget: 23470}}  # converted at 1 EUR = 1,95583 KM (QA round 3)
 
 - id: unit-bare-number-after-model
   category: price_vs_mileage

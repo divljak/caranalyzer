@@ -93,7 +93,7 @@ class ParserTests(unittest.TestCase):
     def test_forecasts_and_foreign_currency_are_refused_not_guessed(self):
         forecast = parse_question("what will prices be next year")
         self.assertEqual(("unsupported", "forecast"), (forecast.kind, forecast.note))
-        currency = parse_question("golf under 10000 eur")
+        currency = parse_question("golf under 10000 usd")  # euros are converted since QA round 3; other currencies are not
         self.assertEqual(("clarify", "currency"), (currency.kind, currency.note))
 
     def test_long_sentences_and_empty_text_are_unsupported(self):

@@ -82,6 +82,7 @@ jobs:
           tests.test_telegram_sweep_16nov tests.test_telegram_answer_quality
           tests.test_telegram_year_decisions tests.test_telegram_km_case_rule
           tests.test_telegram_parser_round2 tests.test_telegram_improvements_5
+          tests.test_telegram_qa_round3
           tests.test_dealer_api
 
       - name: Run the run-outcome and health-check tests

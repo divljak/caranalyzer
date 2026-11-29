@@ -23,7 +23,9 @@ from telegram_i18n import (
 from telegram_intent import (
     Filters,
     Intent,
+    LOOKUP_KINDS,
     MAKE_MODELS,
+    continue_lookup,
     _TITLES,
     alias_pattern,
     model_hint,
@@ -756,6 +758,10 @@ SUSPECT_YEAR_GAP = 8
 SUSPECT_MIN_MODEL = 8
 SUSPECT_PRICE_SHARE = 0.35
 SUSPECT_MIN_COHORT = 5
+# No used car is really sold for under this: "1 KM", "123 KM" ads are placeholders ("pozovite", "dogovor"), whatever
+# the cohort size. They are left out of "good deals" and the cheapest-first answers and sink to the bottom of a
+# find. Cohort-relative checks (SUSPECT_PRICE_SHARE) still catch the 500-1.500 KM ads of a dearer model.
+MIN_REAL_PRICE = 500
 _THIS_YEAR = "CAST(extract(year FROM (now() AT TIME ZONE 'UTC')) AS integer)"
 _KM_SUSPECT = (f"({{p}}.year >= {_THIS_YEAR} - {SUSPECT_RECENT_YEARS} AND {{p}}.mileage IS NOT NULL"
                f" AND {{p}}.mileage > {SUSPECT_KM_PER_YEAR} * greatest({_THIS_YEAR} - {{p}}.year, 1))")
@@ -767,9 +773,18 @@ MAX_PLAUSIBLE_KM = 999_999
 NEW_CAR_MAX_KM = 999
 _KM = f"CASE WHEN c.mileage BETWEEN 0 AND {MAX_PLAUSIBLE_KM} THEN c.mileage END"
 _NEW_LIKE = f"({{p}}.year >= {_THIS_YEAR} - 1 AND {{p}}.mileage BETWEEN 0 AND {NEW_CAR_MAX_KM})"
-_ATTR_WHERE = ("""(CAST(:fuel AS text) = '' OR {p}.fuel_type = CAST(:fuel AS text)
-              OR (CAST(:fuel AS text) = 'lpg' AND {p}.fuel_type IN ('lpg','gas')))
-            AND (CAST(:transmission AS text) = '' OR {p}.transmission = CAST(:transmission AS text))""")
+# A fuel / gearbox value starting with "!" ("!diesel", "bez automatika") excludes it: listings that record
+# that value are dropped, the ones that record nothing stay (the gearbox is on only ~1 in 5 ads).
+_ATTR_WHERE = ("""(CAST(:fuel AS text) = ''
+              OR (left(CAST(:fuel AS text), 1) = '!' AND NOT coalesce(
+                    {p}.fuel_type = substr(CAST(:fuel AS text), 2)
+                    OR (substr(CAST(:fuel AS text), 2) = 'lpg' AND {p}.fuel_type IN ('lpg','gas')), false))
+              OR (left(CAST(:fuel AS text), 1) <> '!' AND ({p}.fuel_type = CAST(:fuel AS text)
+                    OR (CAST(:fuel AS text) = 'lpg' AND {p}.fuel_type IN ('lpg','gas')))))
+            AND (CAST(:transmission AS text) = ''
+              OR (left(CAST(:transmission AS text), 1) = '!'
+                  AND NOT coalesce({p}.transmission = substr(CAST(:transmission AS text), 2), false))
+              OR (left(CAST(:transmission AS text), 1) <> '!' AND {p}.transmission = CAST(:transmission AS text)))""")
 
 # Price / mileage / fuel / gearbox bounds a compare applies to both sides (params from ``_shared_params``).
 _SHARED_WHERE = f"""
@@ -821,6 +836,7 @@ _FIND_SQL = f"""
       (m.last_verified_at >= (now() AT TIME ZONE 'UTC') - interval '{FRESH_DAYS} days') AS fresh,
       ({_KM_SUSPECT.format(p='m')}
         OR (y.n >= {SUSPECT_MIN_MODEL} AND m.year > y.p90_year + {SUSPECT_YEAR_GAP})
+        OR m.price < {MIN_REAL_PRICE}
         OR (p.n >= {SUSPECT_MIN_COHORT} AND m.price < {SUSPECT_PRICE_SHARE} * p.median)) AS suspect,
       (CAST(:new_ok AS boolean) OR NOT coalesce({_NEW_LIKE.format(p='m')}, false)) AS keep
     FROM matched m
@@ -1075,7 +1091,8 @@ def _nearest_real(connection, filters):
                   "family": bool(relaxed.family), "family_re": FAMILY_REGEX}
         stats = _one(connection, _real_sql(), params)
         if stats and stats["n"]:
-            floor = SUSPECT_PRICE_SHARE * float(stats["median"]) if stats["n"] >= SUSPECT_MIN_COHORT else 0
+            floor = max(MIN_REAL_PRICE,
+                        SUSPECT_PRICE_SHARE * float(stats["median"]) if stats["n"] >= SUSPECT_MIN_COHORT else 0)
             cheapest = _one(connection, _cheapest_sql(), {**params, "floor": floor})
             return relaxed, how, stats, cheapest
     return None
@@ -1412,6 +1429,7 @@ def _standouts(connection, filters, days=None, limit=5, order="discount"):
           WHERE {_BOUNDS_WHERE.format(p='r')}
             AND r.last_verified_at >= (now() AT TIME ZONE 'UTC') - interval '1 day' * CAST(:days AS integer)
             AND r.price <= {SUGGEST_DISCOUNT} * k.med_price AND r.mileage <= k.med_km
+            AND r.price >= {MIN_REAL_PRICE} AND r.price >= {SUSPECT_PRICE_SHARE} * k.med_price
             AND NOT coalesce({_KM_SUSPECT.format(p='r')}, false)
             AND (NOT CAST(:family AS boolean) OR r.folded ~ :family_re)
             AND (CAST(:search AS text) = '' OR r.folded LIKE :pattern ESCAPE '\\')
@@ -1902,20 +1920,30 @@ def _filters_from_fields(search, price, year, mileage, **flags):
 
 FUEL_CODES = {"diesel": "d", "petrol": "b", "hybrid": "h", "electric": "e", "lpg": "g"}
 GEARBOX_CODES = {"automatic": "a", "manual": "m"}
-_FLAG_TAIL = r"(n?)([dbheg]?)([am]?)(k?)(c?)"
+_FLAG_TAIL = r"(n?)([dbhegDBHEG]?)([amAM]?)(k?)(c?)"  # an upper-case letter excludes that fuel / gearbox
+
+
+def _attr_code(codes, value):
+    if value.startswith("!"):
+        return codes.get(value[1:], "").upper()
+    return codes.get(value, "")
+
+
+def _attr_decode(codes, flag):
+    value = {code: name for name, code in codes.items()}.get(flag.lower(), "")
+    return "!" + value if value and flag.isupper() else value
 
 
 def _attr_flags(filters):
     """Button flag letters for "incl. new", fuel and gearbox (after the older o / p letters)."""
-    return (("n" if filters.new_ok else "") + FUEL_CODES.get(filters.fuel, "")
-            + GEARBOX_CODES.get(filters.transmission, "") + ("k" if filters.low_km else "")
+    return (("n" if filters.new_ok else "") + _attr_code(FUEL_CODES, filters.fuel)
+            + _attr_code(GEARBOX_CODES, filters.transmission) + ("k" if filters.low_km else "")
             + ("c" if filters.cheapest else ""))
 
 
 def _attr_values(new, fuel, gearbox, low_km="", cheapest=""):
-    fuels = {code: value for value, code in FUEL_CODES.items()}
-    gearboxes = {code: value for value, code in GEARBOX_CODES.items()}
-    return {"new_ok": bool(new), "fuel": fuels.get(fuel, ""), "transmission": gearboxes.get(gearbox, ""),
+    return {"new_ok": bool(new), "fuel": _attr_decode(FUEL_CODES, fuel),
+            "transmission": _attr_decode(GEARBOX_CODES, gearbox),
             "low_km": bool(low_km), "cheapest": bool(cheapest)}
 
 
@@ -1985,8 +2013,11 @@ def clarify_message(note="", question="", lang=DEFAULT_LANGUAGE, labels=()):
         return t(lang, "clarify_correction")
     if note == "over_budget":
         return t(lang, "clarify_over_budget")
-    if note in {"budget", "newer", "compare"}:
+    if note in {"budget", "newer", "compare", "model"}:
         return t(lang, f"clarify_{note}")
+    if note == "convert":
+        eur, km = next((label.split(":")[1:3] for label in labels if label.startswith("eur:")), ("0", "0"))
+        return t(lang, "clarify_convert", eur=_thousands(int(eur)), km=_thousands(int(km)))
     return t(lang, "clarify_default")
 
 
@@ -2366,9 +2397,10 @@ def _recall_budget(key):
 
 
 def _remember_scope(key, intent):
-    if intent.kind not in {"find", "trends", "suggest", "liquidity", "deals"}:
+    if intent.kind not in {"find", "trends", "suggest", "liquidity", "deals"} | LOOKUP_KINDS:
         return
-    _remember_budget(key, intent.filters.budget)
+    if intent.kind not in LOOKUP_KINDS:
+        _remember_budget(key, intent.filters.budget)
     now = time.monotonic()
     for stale in [k for k, (_, at) in _SCOPES.items() if now - at > SCOPE_TTL_SECONDS]:
         _SCOPES.pop(stale, None)
@@ -2519,6 +2551,11 @@ def intent_notes(intent, lang=DEFAULT_LANGUAGE):
     notes = []
     if "kn" in intent.labels:
         notes.append(t(lang, "note_kn"))
+    for label in intent.labels:
+        if label.startswith("eur:") and intent.kind != "clarify":
+            _, eur, km = label.split(":")[:3]
+            notes.append(t(lang, "note_eur", eur=_thousands(int(eur)), km=_thousands(int(km))))
+            break
     if "budget_reused" in intent.labels and intent.filters.budget:
         notes.append(t(lang, "note_budget_reused", amount=_thousands(intent.filters.budget)))
     if "same_budget" in intent.labels and intent.filters.budget:
@@ -2678,7 +2715,7 @@ def _answer_intent(engine, intent, config, lang=DEFAULT_LANGUAGE):
             return text_value, example_choices(lang)
         if intent.kind == "clarify" and intent.note == "mileage_stats" and not intent.reply:
             return text_value, False
-        if intent.kind == "clarify" and intent.note in {"newer", "compare"} and not intent.reply:
+        if intent.kind == "clarify" and intent.note in {"newer", "compare", "model", "convert"} and not intent.reply:
             return text_value, False
         if intent.kind == "clarify" and intent.note not in {"currency", "correction", "price_check"}:
             return text_value, budget_choices(lang)
@@ -3266,7 +3303,13 @@ def _understand(text_value, message, scope_key, llm, history=None, lang=DEFAULT_
         remembered = None  # in a group only a correction may reuse the person's previous question
     if context is None and remembered is not None and (correction or looks_like_followup(text_value)):
         context = remembered
-    intent = parse_question(text_value, context)
+    intent = continue_lookup(context, parse_question(text_value, context))
+    if (chat_kind == "group" and remembered is None and context is None and intent.kind == "find"
+            and not intent.filters.search and not intent.filters.numeric() and not intent.filters.family
+            and intent.filters.attributes() and not intent.labels):
+        # "a dizel?" in a group, with no earlier question of this person to refine: ask for the model instead of
+        # listing every diesel car
+        intent = Intent("clarify", note="model")
     stated = stated_filters(text_value, context).budget
     budget = _recall_budget(scope_key) if scope_key else None
     if (budget and intent.kind in {"clarify", "unsupported"} and not intent.note and not intent.reply and not stated
