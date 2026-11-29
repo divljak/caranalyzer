@@ -149,7 +149,14 @@ def sync(db, store, browser, *, search_pages=3, detail_checks=20, delay=15, bran
             remaining_search == search_pages and search_pages > 0 and report['rejected'] == 0
             and validated_pages == report['search_attempted'] - report['search_retries']
             and (validated_pages == search_pages or terminal_page))
-        # Search absence is deliberately unused. Only direct, successful checks affect status.
+        # Search absence never changes status. A COMPLETE discovery may only record a
+        # disappearance event (priority for a direct look); partial runs are skipped.
+        if report['discovery_complete']:
+            try:
+                report['disappearances'] = store.record_search_disappearances(
+                    run_id, now(), query, baseline['ids'] if baseline else (), seen)
+            except Exception as exc:  # ancillary; never fail collection (e.g. migration not applied yet)
+                report['disappearances'] = {'error': type(exc).__name__}
         for lid in store.candidates(now(), remaining_details):
             checked_at = now()
             try:
