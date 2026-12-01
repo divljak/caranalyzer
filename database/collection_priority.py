@@ -11,10 +11,12 @@ import json
 import math
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 POLICY = 'coverage_priority_v2'
 TRACKED_METHODS = {'olx_api', 'olx_website'}
 CANDIDATE_STATUSES = {'shortlisted', 'contacted', 'inspect'}
+DISAPPEARANCE_SHARE = 0.5  # max share of the daily allowance for ads that left a complete search
 SUCCESS_OUTCOMES = {'listed', 'unavailable', 'source_reported_ended', 'source_reported_sold'}
 
 
@@ -107,6 +109,12 @@ def reason(row, searches, now=None):
         return 'candidate'
     if row.get('status') == 'unavailable_pending':
         return 'availability_recheck'
+    # Dropped out of a complete search window: look at the ad page. Not a sale signal.
+    # Skip ads already seen listed since they left search, and removal-confirmed states.
+    gone = utc(row.get('search_missing_since'))
+    if (gone is not None and row.get('status') not in {'removed_unconfirmed', 'source_reported_ended', 'source_reported_sold'}
+            and not (utc(row.get('last_success_at')) and utc(row['last_success_at']) >= gone)):
+        return 'search_disappeared'
     matches = [followed_match(row, f) for f in searches]
     if ('followed_unknown_attributes' in matches and now is not None
             and utc(row.get('first_seen_at')) is not None
@@ -129,7 +137,7 @@ def refresh_decision(row, now, basis):
     listed_at = utc(row.get('last_listed_at'))
     interval = 1 if basis == 'candidate' else 7 if basis in {
         'new_followed_details', 'followed_scope', 'followed_unknown_attributes'} else 30
-    if basis == 'availability_recheck':
+    if basis in {'availability_recheck', 'search_disappeared'}:
         return {'need': 'confirm_availability', 'interval_days': None, 'deferred_by': None}
     if row.get('status') in {'removed_unconfirmed', 'source_reported_ended', 'source_reported_sold'}:
         success = utc(row.get('last_success_at'))
@@ -206,9 +214,16 @@ def select_priority(rows, now, limit=20, *, searches=(), excluded=(), used=0, pa
     for row in rows:
         lanes[row['_reason']].append(row)
     ranked = []
-    for name in ('candidate', 'availability_recheck', 'new_followed_details', 'followed_scope',
-                 'followed_unknown_attributes', 'tracked_rotation'):
+    # Disappearances take a capped share of the ranked slots, oldest first, inside the same
+    # allowance; whatever they do not use (or exceed) falls to the lanes below / the tail.
+    gone = sorted(lanes['search_disappeared'], key=lambda r: (utc(r['search_missing_since']), r['listing_id']))
+    head = max(1, int(min(capacity, 20) * DISAPPEARANCE_SHARE))
+    for name in ('candidate', 'availability_recheck'):
         ranked.extend(fair_lane(lanes[name], now))
+    ranked.extend(gone[:head])
+    for name in ('new_followed_details', 'followed_scope', 'followed_unknown_attributes', 'tracked_rotation'):
+        ranked.extend(fair_lane(lanes[name], now))
+    ranked.extend(gone[head:])
     ranked = deque(ranked)
     oldest = deque(sorted(rows, key=attempt_order))
     selected, selected_ids = [], set()
@@ -241,6 +256,9 @@ def select_priority(rows, now, limit=20, *, searches=(), excluded=(), used=0, pa
             'confirmed_sales': None, 'minimum_days_for_one_pass_at_full_success': math.ceil(len(rows) / limit) if limit else None}
 
 
+MISSING_SQL = """,
+ (SELECT min(x.disappeared_on) FROM listing_disappearances x
+   WHERE x.listing_id=c.listing_id AND x.reappeared_on IS NULL) AS search_missing_since"""
 INPUT_SQL = """
 SELECT c.listing_id,c.source,c.collection_method,c.first_seen_at,c.last_verified_at,
  c.year,c.mileage,c.price,c.price_status,c.fuel_type,
@@ -252,7 +270,7 @@ SELECT c.listing_id,c.source,c.collection_method,c.first_seen_at,c.last_verified
       THEN w.transmission ELSE coalesce(e.transmission,c.transmission) END AS transmission,
  (w.details_checked_at IS NOT NULL OR (v.make IS NOT NULL AND v.model IS NOT NULL)) AS recognized_model,
  v.category,d.status AS candidate_status,w.status,w.next_check_at,w.last_checked_at,w.last_success_at,
- w.last_listed_at,w.details_checked_at,w.last_outcome
+ w.last_listed_at,w.details_checked_at,w.last_outcome{missing}
 FROM car_listings c LEFT JOIN website_listing_states w USING(listing_id)
  LEFT JOIN dealer_vehicle_labels v USING(listing_id) LEFT JOIN dealer_listing_details e USING(listing_id)
  LEFT JOIN dealer_candidates d USING(listing_id)
@@ -262,7 +280,12 @@ WHERE c.source='olx.ba' AND c.collection_method IN ('olx_api','olx_website')
 
 def load_priority_inputs(connection):
     """Use the caller's locked connection during collection, a read-only snapshot for reports."""
-    rows = [dict(r) for r in connection.execute(text(INPUT_SQL)).mappings()]
+    try:
+        # Savepoint: if the disappearance table is not installed yet, keep the old queue.
+        with connection.begin_nested():
+            rows = [dict(r) for r in connection.execute(text(INPUT_SQL.format(missing=MISSING_SQL))).mappings()]
+    except SQLAlchemyError:
+        rows = [dict(r) for r in connection.execute(text(INPUT_SQL.format(missing=''))).mappings()]
     searches = [r[0] for r in connection.execute(text('SELECT filters FROM dealer_model_searches ORDER BY id'))]
     return rows, searches
 

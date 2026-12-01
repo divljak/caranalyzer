@@ -2,8 +2,9 @@
 from datetime import timedelta
 import json
 from contextlib import contextmanager
+import logging
 
-from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, String, Text, func, text
+from sqlalchemy import Column, Date, DateTime, ForeignKey, Index, Integer, String, Text, func, text
 from sqlalchemy.orm import sessionmaker
 
 from database.models import Base, CarListing, ListingSnapshot
@@ -68,7 +69,35 @@ class WebsiteListingCheck(Base):
     evidence = Column(Text, nullable=False)
 
 
-WEBSITE_TABLES = (WebsiteBudget.__table__, WebsiteRun.__table__, WebsiteListingState.__table__, WebsiteListingCheck.__table__)
+class ListingDisappearance(Base):
+    """A listing that a complete search window showed before and no longer shows.
+
+    Search absence is a prompt to look at the ad page, never evidence of a sale:
+    the 3-page window holds only the newest ~144 ads, so most ads leave it simply
+    by being pushed down. Removal still needs the direct-check state machine.
+    """
+    __tablename__ = 'listing_disappearances'
+    id = Column(Integer, primary_key=True)
+    listing_id = Column(String(50), ForeignKey('car_listings.listing_id', ondelete='RESTRICT'), nullable=False)
+    run_id = Column(Integer, ForeignKey('website_collection_runs.id', ondelete='RESTRICT'), nullable=False)
+    source_query = Column(String(500), nullable=False)
+    disappeared_on = Column(DateTime, nullable=False)
+    reappeared_on = Column(DateTime)
+    reappeared_run_id = Column(Integer, ForeignKey('website_collection_runs.id', ondelete='RESTRICT'))
+    __table_args__ = (
+        Index('ix_listing_disappearances_listing', 'listing_id'),
+        # At most one open event per listing.
+        Index('uq_listing_disappearances_open', 'listing_id', unique=True,
+              postgresql_where=text('reappeared_on IS NULL'), sqlite_where=text('reappeared_on IS NULL')),
+    )
+
+
+WEBSITE_TABLES = (WebsiteBudget.__table__, WebsiteRun.__table__, WebsiteListingState.__table__, WebsiteListingCheck.__table__,
+                  ListingDisappearance.__table__)
+log = logging.getLogger(__name__)
+# Share of the free detail slots that open disappearances may take before the
+# remaining lanes (new / stale ads) get their turn; unused share spills over.
+DISAPPEARANCE_SHARE = 0.5
 
 
 def create_website_tables(engine):
@@ -220,8 +249,56 @@ class WebsiteStore:
             if row.next_check_at is None:
                 row.next_check_at = now
 
+    def record_search_disappearances(self, run_id, now, query, baseline_ids, seen_ids):
+        """Call ONLY after a complete discovery run; partial runs would invent disappearances.
+
+        Opens an event for each ad in the previous complete window that this
+        complete window no longer shows, and closes open events for ads that are
+        back. Pure database work: no source visit, no status or is_active change.
+        """
+        seen, before = set(seen_ids), set(baseline_ids or ())
+        with self.sessions.begin() as session:
+            open_rows = {r.listing_id: r for r in session.query(ListingDisappearance).filter(
+                ListingDisappearance.reappeared_on.is_(None))}
+            closed = 0
+            for lid, row in open_rows.items():
+                if lid in seen:
+                    row.reappeared_on, row.reappeared_run_id = now, run_id
+                    closed += 1
+            opened = 0
+            for lid in sorted(before - seen - set(open_rows)):
+                if session.get(CarListing, lid) is None:
+                    continue
+                session.add(ListingDisappearance(listing_id=lid, run_id=run_id, source_query=query, disappeared_on=now))
+                opened += 1
+            return {'opened': opened, 'closed': closed, 'open_after': len(set(open_rows) - seen) + opened}
+
+    def _disappeared_ids(self, session, base, excluded, limit):
+        """Open disappearances due for a direct look, oldest first; ads already
+        confirmed listed (or in removal confirmation) since leaving search are skipped."""
+        if limit <= 0:
+            return []
+        try:
+            with session.begin_nested():
+                rows = base.join(ListingDisappearance, ListingDisappearance.listing_id == CarListing.listing_id).filter(
+                    ListingDisappearance.reappeared_on.is_(None),
+                    ~CarListing.listing_id.in_(excluded),
+                    func.coalesce(WebsiteListingState.status, 'unknown').notin_(
+                        ['unavailable_pending', 'removed_unconfirmed', 'source_reported_ended', 'source_reported_sold']),
+                    (WebsiteListingState.last_success_at.is_(None)) |
+                    (WebsiteListingState.last_success_at < ListingDisappearance.disappeared_on)).order_by(
+                    ListingDisappearance.disappeared_on, CarListing.listing_id).limit(limit).all()
+            return [r[0] for r in rows]
+        except Exception:  # e.g. migration not yet applied: fall back to the old queue
+            log.warning('Disappearance lane unavailable; using the standard queue')
+            return []
+
     def candidates(self, now, limit, excluded=()):
-        """Prioritize rechecks; split remaining capacity between new and stale ads."""
+        """Prioritize rechecks; split remaining capacity between disappeared, new and stale ads.
+
+        Pending removal confirmations first, then ads that dropped out of a complete
+        search (capped share), then the existing new/stale split. Never exceeds `limit`.
+        """
         if not limit:
             return []
         with self.sessions() as session:
@@ -235,6 +312,11 @@ class WebsiteStore:
                 WebsiteListingState.next_check_at, CarListing.listing_id).limit(limit).all()
             selected = [r[0] for r in pending if r[0] not in excluded]
             remaining = limit - len(selected)
+            if remaining:
+                gone = self._disappeared_ids(session, base, excluded | set(selected),
+                                             max(1, int(remaining * DISAPPEARANCE_SHARE)))
+                selected.extend(gone)
+                remaining = limit - len(selected)
             if remaining:
                 recent = base.filter(~CarListing.listing_id.in_(excluded | set(selected)),
                                      WebsiteListingState.last_checked_at.is_(None)).order_by(
