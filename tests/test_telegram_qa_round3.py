@@ -206,11 +206,64 @@ class PriceFloorTests(DatabaseCase):
 
     def test_the_cheapest_answer_skips_placeholders(self):
         self.cohort()
-        sql_floor = telegram_bot.MIN_REAL_PRICE
-        self.assertEqual(500, sql_floor)
+        self.assertEqual(1_500, telegram_bot.MIN_REAL_PRICE)
         reply = self.chat("najjeftiniji touran 2016", 33)
         first = re.findall(r"artikal/__qa_r3_(\w+)", reply)[0]
         self.assertNotIn(first, {"ph1", "ph2"}, reply)
+
+
+class CheapestFloorConstantTests(unittest.TestCase):
+    """No database needed: the floor is one constant, shared by the find ranking and the cheapest-real answer."""
+
+    def test_the_floor_is_1500_and_matches_the_deals_floor(self):
+        self.assertEqual(1_500, telegram_bot.MIN_REAL_PRICE)
+        self.assertEqual(telegram_bot.DEAL_MIN_PRICE, telegram_bot.MIN_REAL_PRICE)
+
+    def test_the_find_sql_uses_the_floor_constant(self):
+        self.assertIn("m.price < 1500", telegram_bot._FIND_SQL)
+        self.assertNotIn("m.price < 500", telegram_bot._FIND_SQL)
+
+
+class CheapestFloorListTests(DatabaseCase):
+    """Placeholder prices (500, 1.111 KM) must not lead a cheapest-first list; real ads from 1.500 KM do."""
+
+    def order(self, reply):
+        return re.findall(r"artikal/__qa_r3_(\w+)", reply)
+
+    def seed_yugos(self):
+        self.seed([("p500", "Zastava", "Yugo", 1989, 500, 239_000, "petrol", None),
+                   ("p1111", "Zastava", "Yugo", 1990, 1_111, 200_000, "petrol", None),
+                   ("r1499", "Zastava", "Yugo", 1991, 1_499, 190_000, "petrol", None),
+                   ("r1500", "Zastava", "Yugo", 1991, 1_500, 195_000, "petrol", None),
+                   ("r2000", "Zastava", "Yugo", 1992, 2_000, 185_000, "petrol", None)])
+
+    def test_500_and_1111_do_not_lead_the_cheapest_first_list(self):
+        self.seed_yugos()
+        order = self.order(self.chat("najjeftiniji yugo", 40))
+        self.assertEqual({"r1500", "r2000"}, set(order[:2]), order)
+        self.assertNotIn(order[0], {"p500", "p1111", "r1499"}, order)
+
+    def test_ads_at_and_above_the_floor_still_appear_in_price_order(self):
+        self.seed_yugos()
+        order = self.order(self.chat("najjeftiniji yugo", 41))
+        self.assertEqual(["r1500", "r2000"], order[:2], order)
+
+    def test_an_explicit_budget_under_the_floor_still_lists_cars(self):
+        self.seed_yugos()
+        reply = self.chat("yugo do 1000 KM", 42)
+        self.assertEqual(["p500"], self.order(reply), reply)  # the ask is honoured, nothing breaks, nothing real hidden
+
+    def test_a_budget_between_the_floor_and_a_placeholder_lists_the_real_ones_first(self):
+        self.seed_yugos()
+        order = self.order(self.chat("yugo do 1700 KM", 43))
+        self.assertEqual("r1500", order[0], order)  # the real ad leads; the placeholders and 1.499 sink
+        self.assertEqual({"p500", "p1111", "r1499", "r1500"}, set(order), order)
+
+    def test_the_nearest_real_answer_is_never_under_the_floor(self):
+        self.seed_yugos()
+        reply = self.chat("yugo od 2020 do 1000 KM", 44)  # nothing matches: the nearest real ad is offered
+        self.assertEqual(["r1500"], self.order(reply), reply)
+        self.assertIn("1.500 KM", reply)
 
 
 # ---- 3. follow-ups after a lookup -------------------------------------------------------------------

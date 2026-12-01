@@ -759,10 +759,12 @@ SUSPECT_YEAR_GAP = 8
 SUSPECT_MIN_MODEL = 8
 SUSPECT_PRICE_SHARE = 0.35
 SUSPECT_MIN_COHORT = 5
-# No used car is really sold for under this: "1 KM", "123 KM" ads are placeholders ("pozovite", "dogovor"), whatever
-# the cohort size. They are left out of "good deals" and the cheapest-first answers and sink to the bottom of a
-# find. Cohort-relative checks (SUSPECT_PRICE_SHARE) still catch the 500-1.500 KM ads of a dearer model.
-MIN_REAL_PRICE = 500
+# No used car is really sold for under this: "1 KM", "500 KM", "1.111 KM" ads are placeholders ("pozovite",
+# "dogovor"), whatever the cohort size. They are left out of the cheapest-first answers and sink to the bottom of a
+# find (flagged, never hidden: an explicit "do 1000 KM" still lists them, below any ad at or over the floor).
+# Cohort-relative checks (SUSPECT_PRICE_SHARE) still catch the ads of a dearer model that sit above this floor.
+# Matches DEAL_MIN_PRICE for the deals list.
+MIN_REAL_PRICE = 1_500
 _THIS_YEAR = "CAST(extract(year FROM (now() AT TIME ZONE 'UTC')) AS integer)"
 _KM_SUSPECT = (f"({{p}}.year >= {_THIS_YEAR} - {SUSPECT_RECENT_YEARS} AND {{p}}.mileage IS NOT NULL"
                f" AND {{p}}.mileage > {SUSPECT_KM_PER_YEAR} * greatest({_THIS_YEAR} - {{p}}.year, 1))")
