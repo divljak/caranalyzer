@@ -63,6 +63,25 @@ def is_healthy(run):
     return classify(run) in HEALTHY
 
 
-def exit_code(report):
-    """Process exit code for a finished collector run: 0 for a clean or only budget-limited run."""
+def is_budget_noop(report, completed_today=False):
+    """A ``budget_exhausted`` run with no errors, not paused, after a completed run used today's budget.
+
+    Without a prior completed run today, ``budget_exhausted`` stays unexpected (a real failure).
+    """
+    if not report or not completed_today:
+        return False
+    return (str(report.get("status") or "").lower() == "budget_exhausted"
+            and not _count(report.get("errors")) and not _count(report.get("rejected"))
+            and not report.get("paused") and stopped_reason(report) != "persistent_pause")
+
+
+def exit_code(report, completed_today=False):
+    """Process exit code for a finished collector run: 0 for a clean, budget-limited or no-op run.
+
+    ``completed_today`` says a ``completed`` run already used today's budget; a duplicate trigger
+    that finds the budget spent is then a healthy no-op rather than an alert.
+    """
+    if is_budget_noop(report, completed_today):
+        print("Daily budget already used by a completed run today; nothing to do (healthy no-op).")
+        return 0
     return 0 if is_healthy(report) else 1

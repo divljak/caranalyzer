@@ -264,12 +264,12 @@ def main():
             return 1
         if budget['search_used'] >= args.search_pages and budget['detail_used'] >= args.detail_checks:
             print(json.dumps({'status': 'budget_exhausted', **budget}))
-            return 1
+            return exit_code({'status': 'budget_exhausted', 'errors': 0}, store.completed_run_today(utcnow()))
         with WebsiteBrowser() as browser:
             report = sync(db_manager, store, browser, search_pages=args.search_pages,
                           detail_checks=args.detail_checks, delay=args.delay, brand=args.brand, model=args.model)
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return exit_code(report)  # 0 also for a run limited only by the page budget
+        return exit_code(report, store.completed_run_today(utcnow()))  # 0 also for a page-budget-only run
 
 
 if __name__ == '__main__':

@@ -120,7 +120,8 @@ def main(argv=None):
                         report = sync(db_manager, store, browser, search_pages=3, detail_checks=20,
                                       delay=15, session_prefix='direct-')
                 result['collection'] = report
-                status = exit_code(report)  # 0 also for a run limited only by the page budget
+                # 0 also for a run limited only by the page budget, or a duplicate trigger after a completed run
+                status = exit_code(report, store.completed_run_today(utcnow()))
                 with c.begin():
                     refresh_labels(c)
             result['after'] = backup(backup_engine, args.state_dir, 'after')
