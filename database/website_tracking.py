@@ -1,5 +1,5 @@
 """Persistent page budgets and direct-ad evidence; search absence never means sold."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 from contextlib import contextmanager
 import logging
@@ -138,6 +138,14 @@ class WebsiteStore:
                     'search_used': row.search_visits if row and row.day == now.date() else 0,
                     'detail_used': row.detail_visits if row and row.day == now.date() else 0,
                     'pause_until': row.pause_until.isoformat() + 'Z' if row and row.pause_until else None}
+
+    def completed_run_today(self, now):
+        """True when a clean ``completed`` run already started today (UTC, the budget's day)."""
+        start = datetime.combine(now.date(), datetime.min.time())
+        with self.sessions() as session:
+            return session.query(WebsiteRun.id).filter(
+                WebsiteRun.status == 'completed', WebsiteRun.errors == 0,
+                WebsiteRun.started_at >= start).first() is not None
 
     def reserve(self, kind, now, search_limit, detail_limit, min_spacing, retry_allowance=0):
         """Count attempts BEFORE navigation; failed visits and reruns consume budget.
