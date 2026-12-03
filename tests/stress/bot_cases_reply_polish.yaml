@@ -1,0 +1,50 @@
+# Reply polish (29 Nov 2026), ids "v2-rp-...": "najbrže nestaju" is a resale question and "za te parametre" keeps every
+# filter (budget AND year) of the previous answer, shown in the header.
+cases:
+- id: v2-rp-disappear-same-params
+  category: reply_polish
+  impact: visible
+  title: "'najbrže nestaju za te parametre' after a budget + age search keeps do 20.000 KM and the year"
+  turns:
+    - say: 'Koja auta se najbolje prodaju do 20k KM a da nisu starija od 10 godina'
+      expect: {intent: suggest, filters: {budget: 20000, year_min: Y-10}}
+    - say: 'Koji oglasi najbrže nestaju za te parametre'
+      expect: {intent: liquidity, filters: {budget: 20000, year_min: Y-10}, reply_has: ['do 20.000 KM', 'najbrže nestaju']}
+
+- id: v2-rp-disappear-no-params
+  category: reply_polish
+  impact: visible
+  title: "'koji oglasi najbrže nestaju' alone is a resale answer, not unsupported"
+  turns:
+    - say: 'koji oglasi najbrže nestaju'
+      expect: {intent: liquidity}
+
+- id: v2-rp-disappear-new-bound
+  category: reply_polish
+  impact: silent
+  title: "a bound said with 'te parametre' wins, the other filters stay"
+  turns:
+    - say: 'Koja auta se najbolje prodaju do 20k KM a da nisu starija od 10 godina'
+      expect: {intent: suggest}
+    - say: 'koji najbrže nestaju za te parametre do 15000 KM'
+      expect: {intent: liquidity, filters: {budget: 15000, year_min: Y-10}}
+
+- id: v2-rp-disappear-english
+  category: reply_polish
+  impact: silent
+  title: "'which listings disappear fastest with the same filters'"
+  turns:
+    - say: 'golf do 12000 KM'
+      expect: {intent: find}
+    - say: 'which listings disappear fastest with the same filters'
+      expect: {intent: liquidity, filters: {budget: 12000}}
+
+- id: v2-rp-window-90
+  category: reply_polish
+  impact: visible
+  title: "the most-listed fallback of the resale answer says 90 days, like the budget answer"
+  turns:
+    - say: 'Koja auta se najbolje prodaju do 20k KM a da nisu starija od 10 godina'
+      expect: {intent: suggest, reply_has: ['zadnjih 90 dana']}
+    - say: 'Koji oglasi najbrže nestaju za te parametre'
+      expect: {intent: liquidity, reply_lacks: ['zadnjih 14 dana']}
