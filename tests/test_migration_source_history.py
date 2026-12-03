@@ -9,7 +9,7 @@ from scripts.bootstrap_integration_test_database import bootstrap
 
 ROOT = Path(__file__).resolve().parents[1]
 # Reviewed but NOT yet applied; move into applied-history.json only after it is applied.
-PENDING = {'supabase/migrations/20261129120000_listing_disappearances.sql'}
+PENDING = set()
 
 
 class MigrationSourceTests(unittest.TestCase):
@@ -17,8 +17,10 @@ class MigrationSourceTests(unittest.TestCase):
         history = json.loads((ROOT / 'supabase/applied-history.json').read_text())
         files = {p.relative_to(ROOT).as_posix() for p in (ROOT / 'supabase/migrations').glob('*.sql')}
         self.assertEqual(files, {entry['file'] for entry in history['applied']} | PENDING)
-        self.assertEqual(['20261013132620', '20261013133615', '20261013174917', '20261014155031'],
-                         [entry['version'] for entry in history['applied']])
+        self.assertEqual(
+            ['20261013132620', '20261013133615', '20261013174917', '20261014155031', '20261201153225'],
+            [entry['version'] for entry in history['applied']],
+        )
         for entry in history['applied']:
             self.assertEqual(entry['source_sha256'], hashlib.sha256((ROOT / entry['file']).read_bytes()).hexdigest())
         self.assertEqual(2, len(history['manual_history']))
