@@ -364,12 +364,15 @@ class AnswerQualityDatabaseTests(unittest.TestCase):
         self.assertIsNone(TAG_WORDS.search(reply))
 
     def test_without_a_ranking_or_most_listed_models_it_lists_the_newest_cars(self):
-        self.seed([("n1", "Volkswagen", "Golf", 2015, 9000, 150000), ("n2", "Volkswagen", "Golf", 2018, 12000, 90000)],
-                  first_days=60, last_days=30)  # nothing seen in the last 14 days: no proxy
+        # Labeled ads last seen 30 days ago now appear in the 90-day most-listed fallback.
+        # The newest-cars path is only left for ads that have no make/model to group by.
+        self.seed([("n1", "", "", 2015, 9000, 150000), ("n2", "", "", 2018, 12000, 90000)],
+                  first_days=60, last_days=30)
         reply, _ = self.answer("šta se najbrže prodaje do 15000 KM")
         text_value = telegram_bot.html_to_text(reply)
         self.assertIn("evo najnovijih auta", text_value)
-        self.assertLess(text_value.index("Volkswagen Golf"), text_value.index("Nije preporuka"))
+        self.assertNotIn("najviše oglasa viđenih u zadnjih 90 dana", text_value)
+        self.assertLess(text_value.index("Neprepoznat model"), text_value.index("Nije preporuka"))
         self.assertEqual(["n2", "n1"], self.ids(reply))  # newest model year first
 
     def test_a_resale_answer_that_ranks_models_is_unchanged(self):

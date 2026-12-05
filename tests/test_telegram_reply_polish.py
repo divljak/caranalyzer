@@ -91,6 +91,12 @@ class SingleCaveatTests(unittest.TestCase):
     def test_an_intro_that_only_repeats_it_is_rejected(self):
         self.assertIsNone(phrase("Nestanak iz pretrage nije prodaja.", FOLLOW_UP))
 
+    def test_useful_resale_intro_without_a_caveat_is_kept(self):
+        # drop_sale_sentences must not swallow a useful intro that does not repeat the caveat
+        reply, _ = phrase("Golfovi ovdje nestaju iz pretrage brže od ostalih. Pogledaj listu ispod.",
+                          FOLLOW_UP, history=[{"role": "user", "text": "x"}])
+        self.assertEqual("Golfovi ovdje nestaju iz pretrage brže od ostalih. Pogledaj listu ispod.", reply)
+
     def test_other_modes_keep_their_sentences(self):
         reply, _ = phrase("Najviše je Octavia. Ovo nije prodaja.", "šta ima", mode="suggest")
         self.assertIn("nije prodaja", reply)

@@ -35,16 +35,36 @@ class DealerEvidenceTests(unittest.TestCase):
                  VALUES (:id,'__DealerTest','Test',:year,:price,:status,'olx.ba','olx_api',:seen,:seen,false,:missing,:mileage,:fuel,:transmission)"""),
                  {'id':lid,'year':2023 if i==3 else 2024,'price':[10000,20000,0,30000][i],'status':'missing' if i==2 else 'priced','seen':cls.anchor-timedelta(days=1),'missing':3 if i==0 else 0,
                   'mileage':[100000,200000,None,80000][i],'fuel':['diesel','electric',None,'diesel'][i],'transmission':['manual',None,None,'automatic'][i]})
-            for i, price in enumerate([12000,12000,10000,10000]):
+            # Keep same-listing snapshots in one calendar month. Fixed day offsets (5 days
+            # ago, 38–40 days ago) can cross a month boundary (e.g. on the 5th) and add an
+            # extra monthly-history row. Minutes-before-anchor stays in the current month
+            # except at 00:00 on the 1st, which this test DB's now() is not.
+            month_start = cls.anchor.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            recent = []
+            t = cls.anchor
+            for _ in range(4):
+                t = t - timedelta(minutes=1)
+                if t < month_start:
+                    t = month_start
+                recent.append(t)
+            recent = list(reversed(recent))
+            for seen, price in zip(recent, [12000, 12000, 10000, 10000]):
                 c.execute(text("""INSERT INTO listing_snapshots(listing_id,observed_at,asking_price,price_status,source_url,title,is_active)
                  VALUES (:id,:seen,:price,'priced','https://olx.ba/artikal/test','test',true)"""),
-                 {'id':cls.ids[0],'seen':cls.anchor-timedelta(days=5-i),'price':price})
-            for lid, age, price, status in [(cls.ids[1],40,22000,'priced'),(cls.ids[1],39,20000,'priced'),
-                                           (cls.ids[1],38,20000,'priced'),(cls.ids[0],-1,9000,'priced'),
-                                           (cls.ids[2],2,0,'missing')]:
+                 {'id':cls.ids[0],'seen':seen,'price':price})
+            # 40 days back is outside the 30-day compare window and in an earlier month;
+            # keep the three prices on the same day so they cannot split across months.
+            older = (cls.anchor - timedelta(days=40)).replace(hour=12, minute=0, second=0, microsecond=0)
+            for lid, seen, price, status in [
+                (cls.ids[1], older - timedelta(hours=2), 22000, 'priced'),
+                (cls.ids[1], older - timedelta(hours=1), 20000, 'priced'),
+                (cls.ids[1], older, 20000, 'priced'),
+                (cls.ids[0], cls.anchor + timedelta(days=1), 9000, 'priced'),  # future: excluded
+                (cls.ids[2], cls.anchor - timedelta(days=2), 0, 'missing'),
+            ]:
                 c.execute(text("""INSERT INTO listing_snapshots(listing_id,observed_at,asking_price,price_status,source_url,title,is_active)
                  VALUES (:id,:seen,:price,:status,'https://olx.ba/artikal/test','test',true)"""),
-                 {'id':lid,'seen':cls.anchor-timedelta(days=age),'price':price,'status':status})
+                 {'id':lid,'seen':seen,'price':price,'status':status})
         cls.body={'segments':[{'make':'__DealerTest','model':'Test'}], 'filters':{'year_min':2024,'year_max':2024,'days':30}}
 
     @classmethod

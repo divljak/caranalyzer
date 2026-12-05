@@ -578,9 +578,11 @@ class SweepDatabaseTests(unittest.TestCase):
         self.assertIn("100% oglasa koje smo vidjeli (26 od 26)", reply)
         self.assertNotIn("medijan 0 dana", reply)
         _, choices = telegram_bot.answer_intent(self.engine, parse_question("šta se najlakše prodaje?"), CONFIG, lang="bs")
-        # planned fix 6 (no dead end): with nothing to rank, the answer still offers the listings and trends
+        # ads last seen ~30–40 days ago now fall in the 90-day most-listed fallback, so the
+        # next step is those models (not the latest/trends dead-end, which is only when no model ranks)
         self.assertIsInstance(choices, telegram_bot.Choices)
-        self.assertEqual(["latest", "trends:30"], [data for _, data in choices.rows[0]])
+        self.assertEqual(["f:0:0:0:0:Škoda Octavia", "f:0:0:0:0:Renault Megane"],
+                         [data for _, data in choices.rows[0]])
 
 
 if __name__ == "__main__":
