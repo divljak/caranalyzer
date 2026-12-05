@@ -63,7 +63,8 @@ jobs:
           --mount type=bind,src="${PWD}/tests",dst=/app/tests,readonly
           "car-analyzer-collector:${GITHUB_SHA}"
           -m unittest tests.test_direct_collector tests.test_telegram_bot
-          tests.test_website_sync tests.test_website_navigation tests.test_pik_layout
+          tests.test_website_sync tests.test_disappearances
+          tests.test_website_navigation tests.test_pik_layout
 
       - name: Check the parser against PIK markup in the image's Chromium (loopback only)
         run: >-

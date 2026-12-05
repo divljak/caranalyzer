@@ -33,6 +33,14 @@
       "source_sha256": "bbcb47c1d1b3f9c4d73aae0d121bb690578014b0f3484959608ec3410e4535b4",
       "applied_statement_sha256": "bbcb47c1d1b3f9c4d73aae0d121bb690578014b0f3484959608ec3410e4535b4",
       "comparison": "byte_exact"
+    },
+    {
+      "version": "20261201153225",
+      "name": "listing_disappearances",
+      "file": "supabase/migrations/20261129120000_listing_disappearances.sql",
+      "source_sha256": "dc8bf2dafccdf3abbee9330a4e42cded17c93ae3b2270dbcc6e4f88446ea0b50",
+      "applied_statement_sha256": "dc8bf2dafccdf3abbee9330a4e42cded17c93ae3b2270dbcc6e4f88446ea0b50",
+      "comparison": "byte_exact"
     }
   ],
   "manual_history": [
