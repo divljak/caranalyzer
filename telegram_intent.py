@@ -1275,6 +1275,11 @@ def opens_as_followup(text_value):
     return bool(cue or OF_THOSE.search(fold(original))) and looks_like_followup(text_value)
 
 
+def refers_to_same_params(text_value):
+    """True for "... za te parametre" / "s istim filterima": the filters of the answer just given."""
+    return bool(re.search(_SAME_PARAMS, fold((text_value or "")[:MAX_QUESTION])))
+
+
 def looks_like_followup(text_value):
     """True when a message reads as a refinement of the previous answer.
 
@@ -1288,6 +1293,8 @@ def looks_like_followup(text_value):
     folded = fold(original)
     if _FOLLOWUP_CUE.match(original) or re.search(_MORE, folded) or OF_THOSE.search(folded):
         return True
+    if re.search(_SAME_PARAMS, folded):
+        return True  # "koji najbrže nestaju za te parametre": the filters of the last answer
     if re.search(r"^(?:ajde\s+|hajde\s+)?(?:compare|uporedi\w*|usporedi\w*|poredi\w*)\b", folded):
         return True  # "uporedi sa octaviom": with the car just searched
     if (_FRESH_START.search(folded) and not re.search(_RELATIVE, folded)
@@ -1485,9 +1492,15 @@ _TRENDS = (r"\b(?:trend\w*|price changes?|prices? (?:drop|fall|rise|change)\w*|p
            r"\bcijen\w*.*\b(?:mijenj\w*|pad\w*|rast\w*|pal[aeio]\b|porasl\w*|skocil\w*|skocil\w*)|"
            r"\b(?:mijenj|pad|rast)\w*.*\bcijen\w*")
 _LIQUID = (r"\bnajlak\w*(?:\s+\w+){0,2}\s+prod\w*|\bnajbrz\w*(?:\s+\w+){0,2}\s+prod\w*|"
+           r"\b(?:najbrz\w*|brzo|brze)(?:\s+\w+){0,2}\s+nesta\w*|\bnesta\w*(?:\s+\w+){0,2}\s+(?:najbrz\w*|brzo|brze)\b|"
+           r"\b(?:fastest|quickest)(?:\s+\w+){0,2}\s+(?:to\s+)?(?:disappear\w*|vanish\w*|go(?:es)?\s+away)|"
+           r"\b(?:disappear|vanish)\w*(?:\s+\w+){0,2}\s+(?:fastest|quickest|fast|quickly)\b|"
            r"\b(?:brzo|lako|lakse|brze)\s+(?:se\s+)?prod\w*|\b(?:naj)?likvid\w*|\beasiest to sell\b|"
            r"\bsells? (?:the )?(?:fastest|quickest)\b|\bquickest to sell\b|\bsell(?:s)? (?:fast|quickly)\b|"
            r"\bfastest (?:to )?sell\w*\b|\bnajtrazenij\w*|\bnajpopularnij\w*|\bmost (?:wanted|popular)\b")
+# "za te parametre", "s istim filterima": the question points at the filters of the answer just given
+_SAME_PARAMS = (r"\b(?:te|ove|iste|tim|ovim|istim|ovaj|isti|ti|ovi)\s+(?:parametr\w*|filter\w*|kriterij\w*|uslov\w*)|"
+                r"\b(?:same|these|those)\s+(?:parameters|filters|criteria|conditions)\b")
 _GREETING = (r"^(?:hej|hey|hi|hello|ej|bok|cao|zdravo|pozdrav|selam|merhaba|yo|sta ima|kako si|dobar dan|dobro jutro|"
              r"dobro vece|dobra vecer|laku noc|good (?:morning|evening|afternoon))"
              r"(?:\s+(?:bote|bot|svima|ekipo|ekipa|garaza|there|everyone|all))?\W*$")
@@ -2195,6 +2208,8 @@ def _parse_question(text_value, context=None, _restating=False):
         return Intent("clarify", replace(filters, budget=None), note="km_unit", offset=unitless)
 
     if re.search(_LIQUID, folded):
+        if context and context.kind in CORRECTABLE and re.search(_SAME_PARAMS, folded):
+            filters = merge_filters(context.filters, filters)  # budget, years, mileage... of the answer just given
         return Intent("liquidity", filters)
 
     if re.search(_SHORTLIST, folded) and not filters.search and filters.budget is None:

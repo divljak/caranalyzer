@@ -24,6 +24,9 @@ Telegram, no Gemini, no database, no env or Supabase access (`harness.py`).
   keyboard mash + budget ("asdfg do 5000 KM"), negated fuel / gearbox, follow-ups that keep the model (compare,
   price check, "golf 20" answered with "2015" / "20k KM", group "a dizel?"), new general questions that do not.
 
+- `bot_cases_reply_polish.yaml`: 5 cases for the reply-polish fixes (29 Nov 2026), ids `v2-rp-...`: "najbrže nestaju"
+  is a resale question, "za te parametre" keeps budget and year, and the most-listed window is 90 days in both answers.
+
 ```bash
 # a table of pass/fail per category + every failure with actual vs expected (exit 0)
 python -m tests.stress.runner

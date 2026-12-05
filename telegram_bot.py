@@ -21,6 +21,7 @@ from telegram_i18n import (
     BS_MONTHS, DEFAULT_LANGUAGE, LANGUAGES, detect_language, plural_bs, status_label, t, telegram_language,
 )
 from telegram_intent import (
+    CORRECTABLE,
     Filters,
     Intent,
     LOOKUP_KINDS,
@@ -41,6 +42,8 @@ from telegram_intent import (
     fold,
     hint_patterns,
     looks_like_followup,
+    merge_filters,
+    refers_to_same_params,
     opens_as_followup,
     parse_question,
     split_trim,
@@ -1770,7 +1773,7 @@ LIQUIDITY_LIMIT = 6
 LIQUIDITY_MIN_DAYS = 1
 LIQUIDITY_CHURN_GONE_SHARE = 0.85
 LIQUIDITY_CHURN_SAME_DAY_SHARE = 0.5
-LIQUIDITY_PROXY_DAYS = 14  # when the disappearances cannot rank: the most listed models seen this recently
+LIQUIDITY_PROXY_DAYS = 90  # the same 90-day window as the "most listed" answer (_RECENT_WHERE), so the numbers agree
 LIQUIDITY_PROXY_LIMIT = 5
 
 
@@ -3368,12 +3371,23 @@ def _understand(text_value, message, scope_key, llm, history=None, lang=DEFAULT_
         _remember_budget(scope_key, intent.filters.budget or stated)
     if ask_gemini:
         interpreted = llm(text_value, context or remembered, history or [], language=lang, chat_kind=chat_kind)
+        interpreted = _carry_params(interpreted, text_value, context or remembered)
         interpreted = _grounded(interpreted, text_value, context or remembered)
         if interpreted is not None:
             trace["path"] = "gemini"
             return interpreted
         trace["path"] = "parser_after_gemini_failed"
     return intent
+
+
+def _carry_params(interpreted, text_value, previous):
+    """"... za te parametre": a model reading of a search, shortlist, deals or resale question keeps every
+    filter of the previous answer (budget, years, mileage, fuel...), not only what Gemini copied over."""
+    if (interpreted is None or previous is None or previous.kind not in CORRECTABLE
+            or interpreted.kind not in {"find", "suggest", "liquidity", "deals"}
+            or not refers_to_same_params(text_value)):
+        return interpreted
+    return replace(interpreted, filters=merge_filters(previous.filters, interpreted.filters))
 
 
 def _reuses_budget(intent):

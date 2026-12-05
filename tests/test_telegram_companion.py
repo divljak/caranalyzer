@@ -78,7 +78,7 @@ class ValidationTests(unittest.TestCase):
         phrase("golf do 15000", FACTS, CFG, post=post, history=history)
         body = post.call_args.kwargs["json"]
         sent = json.loads(body["contents"][0]["parts"][0]["text"])
-        self.assertEqual({"message", "facts", "recent_turns"}, set(sent))
+        self.assertEqual({"message", "facts", "recent_turns", "first_turn"}, set(sent))
         self.assertEqual([{"role": "user", "text": "hi"}, {"role": "assistant", "text": "Zdravo!"}],
                          sent["recent_turns"])
         self.assertEqual(KEY, post.call_args.kwargs["headers"]["x-goog-api-key"])

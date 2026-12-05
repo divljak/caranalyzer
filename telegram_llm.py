@@ -151,7 +151,10 @@ recommend a car as best, predict prices, or add general car knowledge. If the fa
 mention only the most useful points (how many, the typical range, what stands out) and set \
 show_details to true when the user asked to see, find or list cars (or "show me"), so the listings \
 are attached; set it to false for a pure conversational question where the summary is enough, and \
-then end by offering to show the listings. recent_turns (if any) is the conversation so far. Output JSON only."""
+then end by offering to show the listings. recent_turns (if any) is the conversation so far. \
+"first_turn" is true only for the first message of the conversation: greet (hi, zdravo) only then, or if \
+the user's message is itself a greeting. On every other turn start directly with the answer, never with \
+a greeting such as "Ćao!". Output JSON only."""
 
 SCHEMA = {
     "type": "object",
@@ -192,8 +195,9 @@ LIQUIDITY_ADDENDUM = """
 
 This answer is about which cars are easiest to resell. The facts end with a list (models or listings): \
 always set show_details to true so that list is attached, and never describe the answer as a dead end \
-or say there is no data when the facts contain a list. Say plainly that appearing in our data is not \
-a confirmed sale. Remind them to check each ad."""
+or say there is no data when the facts contain a list. The attached list already explains, once, that \
+disappearing from our search is not a confirmed sale and why: do NOT repeat that explanation, do not \
+mention sales, sold cars or how the collector works. Give one short sentence on what the list shows."""
 
 DEALS_ADDENDUM = """
 
@@ -464,6 +468,31 @@ def _previous_scope(previous):
     return None
 
 
+_GREETING_OPENER = re.compile(
+    r"^\s*(?:(?:ćao|cao|ćau|cau|zdravo|hej|hey|hi|hello|bok|selam|pozdrav|dobar dan)\b[\s!.,:;-]*)+", re.I)
+_GREETING_MESSAGE = re.compile(
+    r"^\W*(?:ćao|cao|ćau|zdravo|hej|hey|hi|hello|bok|selam|pozdrav|dobar dan|dobro jutro|dobra večer|"
+    r"dobro večer|good (?:morning|evening|afternoon))\b", re.I)
+_SALE_WORDS = re.compile(r"\b(?:prodaj\w*|prodan\w*|prodat\w*|prodav\w*|sale|sales|sold|sell\w*)\b", re.I)
+
+
+def strip_greeting(reply, message, history):
+    """Drop a leading "Ćao!" from a phrased reply unless it is the first turn or the user greeted."""
+    if not history or _GREETING_MESSAGE.match(message or ""):
+        return reply
+    stripped = _GREETING_OPENER.sub("", reply, count=1).lstrip()
+    if stripped and stripped != reply:
+        return stripped[0].upper() + stripped[1:]
+    return reply
+
+
+def drop_sale_sentences(reply):
+    """For a resale answer the attached list already carries the "not a sale" caveat: remove it from the intro."""
+    sentences = re.split(r"(?<=[.!?])\s+", reply.strip())
+    kept = [sentence for sentence in sentences if not _SALE_WORDS.search(sentence)]
+    return " ".join(kept).strip()
+
+
 def _clean_history(history):
     turns = []
     for turn in (history or [])[-MAX_HISTORY_TURNS:]:
@@ -653,6 +682,7 @@ def phrase(message, facts, config, *, post=None, history=None, mode="", language
         user = _language_field({"message": message[:MAX_QUESTION], "facts": facts[:MAX_FACTS_CHARS]}, language,
                                chat_kind)
         turns = _clean_history(history)
+        user["first_turn"] = not turns
         if turns:
             user["recent_turns"] = turns
         system = PHRASE_PROMPT + {"suggest": SUGGEST_ADDENDUM, "deals": DEALS_ADDENDUM,
@@ -664,6 +694,12 @@ def phrase(message, facts, config, *, post=None, history=None, mode="", language
             return None
         allowed = _numbers(facts[:MAX_FACTS_CHARS]) | _numbers(message) | _history_numbers(turns)
         reply, reason = _check_text(plan.get("reply"), allowed)
+        if reply:
+            reply = strip_greeting(reply, message, turns)
+            if mode == "liquidity":
+                reply = drop_sale_sentences(reply)
+                if not reply:
+                    reason = "only repeated the not-a-sale caveat"
         if not reply:
             LOG.warning("gemini phrasing rejected by validation: %s", reason)
             PHRASE_STATUS.set("rejected: " + reason)
