@@ -1,0 +1,39 @@
+{
+ "data": [
+  {
+   "id": 3,
+   "name": "Alfa Romeo",
+   "slug": "alfa-romeo"
+  },
+  {
+   "id": 7,
+   "name": "Audi",
+   "slug": "audi"
+  },
+  {
+   "id": 11,
+   "name": "BMW",
+   "slug": "bmw"
+  },
+  {
+   "id": 20,
+   "name": "Citroen",
+   "slug": "citroen"
+  },
+  {
+   "id": 106,
+   "name": "Cupra",
+   "slug": "cupra"
+  },
+  {
+   "id": 29,
+   "name": "Fiat",
+   "slug": "fiat"
+  }
+ ],
+ "meta": {
+  "brand_required": false,
+  "model_required": false,
+  "has_models": false
+ }
+}

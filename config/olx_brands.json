@@ -1,0 +1,692 @@
+{
+ "version": 1,
+ "source": "GET https://api.olx.ba/categories/18/brands",
+ "fetched_on": "2026-12-06",
+ "brands": [
+  {
+   "id": 3,
+   "name": "Alfa Romeo",
+   "slug": "alfa-romeo"
+  },
+  {
+   "id": 7,
+   "name": "Audi",
+   "slug": "audi"
+  },
+  {
+   "id": 11,
+   "name": "BMW",
+   "slug": "bmw"
+  },
+  {
+   "id": 20,
+   "name": "Citroen",
+   "slug": "citroen"
+  },
+  {
+   "id": 106,
+   "name": "Cupra",
+   "slug": "cupra"
+  },
+  {
+   "id": 29,
+   "name": "Fiat",
+   "slug": "fiat"
+  },
+  {
+   "id": 30,
+   "name": "Ford",
+   "slug": "ford"
+  },
+  {
+   "id": 35,
+   "name": "Hyundai",
+   "slug": "hyundai"
+  },
+  {
+   "id": 40,
+   "name": "Jeep",
+   "slug": "jeep"
+  },
+  {
+   "id": 41,
+   "name": "Kia",
+   "slug": "kia"
+  },
+  {
+   "id": 55,
+   "name": "Mazda",
+   "slug": "mazda"
+  },
+  {
+   "id": 56,
+   "name": "Mercedes-Benz",
+   "slug": "mercedes-benz"
+  },
+  {
+   "id": 59,
+   "name": "Mitsubishi",
+   "slug": "mitsubishi"
+  },
+  {
+   "id": 61,
+   "name": "Nissan",
+   "slug": "nissan"
+  },
+  {
+   "id": 64,
+   "name": "Opel",
+   "slug": "opel"
+  },
+  {
+   "id": 65,
+   "name": "Peugeot",
+   "slug": "peugeot"
+  },
+  {
+   "id": 71,
+   "name": "Renault",
+   "slug": "renault"
+  },
+  {
+   "id": 76,
+   "name": "Seat",
+   "slug": "seat"
+  },
+  {
+   "id": 77,
+   "name": "Škoda",
+   "slug": "skoda"
+  },
+  {
+   "id": 82,
+   "name": "Suzuki",
+   "slug": "suzuki"
+  },
+  {
+   "id": 85,
+   "name": "Toyota",
+   "slug": "toyota"
+  },
+  {
+   "id": 89,
+   "name": "Volkswagen",
+   "slug": "volkswagen"
+  },
+  {
+   "id": 90,
+   "name": "Volvo",
+   "slug": "volvo"
+  },
+  {
+   "id": 1,
+   "name": "Acura",
+   "slug": "acura"
+  },
+  {
+   "id": 2,
+   "name": "Aixam",
+   "slug": "aixam"
+  },
+  {
+   "id": 4,
+   "name": "Alpina",
+   "slug": "alpina"
+  },
+  {
+   "id": 5,
+   "name": "Asia Motors",
+   "slug": "asia-motors"
+  },
+  {
+   "id": 6,
+   "name": "Aston Martin",
+   "slug": "aston-martin"
+  },
+  {
+   "id": 8,
+   "name": "Austin",
+   "slug": "austin"
+  },
+  {
+   "id": 9,
+   "name": "Austin Healey",
+   "slug": "austin-healey"
+  },
+  {
+   "id": 4094,
+   "name": "BAIC",
+   "slug": "baic"
+  },
+  {
+   "id": 9310,
+   "name": "BAW",
+   "slug": "baw"
+  },
+  {
+   "id": 10,
+   "name": "Bentley",
+   "slug": "bentley"
+  },
+  {
+   "id": 12,
+   "name": "Borgward",
+   "slug": "borgward"
+  },
+  {
+   "id": 13,
+   "name": "Brilliance",
+   "slug": "brilliance"
+  },
+  {
+   "id": 14,
+   "name": "Bugatti",
+   "slug": "bugatti"
+  },
+  {
+   "id": 15,
+   "name": "Buick",
+   "slug": "buick"
+  },
+  {
+   "id": 4084,
+   "name": "BYD",
+   "slug": "byd"
+  },
+  {
+   "id": 16,
+   "name": "Cadillac",
+   "slug": "cadillac"
+  },
+  {
+   "id": 17,
+   "name": "Caterham",
+   "slug": "caterham"
+  },
+  {
+   "id": 11804,
+   "name": "Changan",
+   "slug": "changan"
+  },
+  {
+   "id": 3641,
+   "name": "Chery",
+   "slug": "chery"
+  },
+  {
+   "id": 18,
+   "name": "Chevrolet",
+   "slug": "chevrolet"
+  },
+  {
+   "id": 19,
+   "name": "Chrysler",
+   "slug": "chrysler"
+  },
+  {
+   "id": 21,
+   "name": "Cobra",
+   "slug": "cobra"
+  },
+  {
+   "id": 22,
+   "name": "Corvette",
+   "slug": "corvette"
+  },
+  {
+   "id": 23,
+   "name": "Dacia",
+   "slug": "dacia"
+  },
+  {
+   "id": 24,
+   "name": "Daewoo",
+   "slug": "daewoo"
+  },
+  {
+   "id": 25,
+   "name": "Daihatsu",
+   "slug": "daihatsu"
+  },
+  {
+   "id": 26,
+   "name": "DeTomaso",
+   "slug": "detomaso"
+  },
+  {
+   "id": 1198,
+   "name": "DFSK",
+   "slug": "dfsk"
+  },
+  {
+   "id": 27,
+   "name": "Dodge",
+   "slug": "dodge"
+  },
+  {
+   "id": 4717,
+   "name": "Dongfeng",
+   "slug": "dongfeng"
+  },
+  {
+   "id": 93,
+   "name": "Drugi",
+   "slug": "drugi"
+  },
+  {
+   "id": 1153,
+   "name": "DS automobiles",
+   "slug": "ds-automobili"
+  },
+  {
+   "id": 12033,
+   "name": "Ebro",
+   "slug": "ebro"
+  },
+  {
+   "id": 4692,
+   "name": "Elaris",
+   "slug": "elaris"
+  },
+  {
+   "id": 28,
+   "name": "Ferrari",
+   "slug": "ferrari"
+  },
+  {
+   "id": 4693,
+   "name": "Fisker",
+   "slug": "fisker"
+  },
+  {
+   "id": 4718,
+   "name": "Forthing",
+   "slug": "forthing"
+  },
+  {
+   "id": 4766,
+   "name": "Foton",
+   "slug": "foton"
+  },
+  {
+   "id": 104,
+   "name": "Geely",
+   "slug": "geely"
+  },
+  {
+   "id": 4400,
+   "name": "Genesis",
+   "slug": "genesis"
+  },
+  {
+   "id": 31,
+   "name": "GMC",
+   "slug": "gmc"
+  },
+  {
+   "id": 101,
+   "name": "Gonow",
+   "slug": "gonow"
+  },
+  {
+   "id": 4694,
+   "name": "Great Wall Motor",
+   "slug": "gwm"
+  },
+  {
+   "id": 32,
+   "name": "Holden",
+   "slug": "holden"
+  },
+  {
+   "id": 33,
+   "name": "Honda",
+   "slug": "honda"
+  },
+  {
+   "id": 4562,
+   "name": "Hongqi",
+   "slug": "hongqi"
+  },
+  {
+   "id": 34,
+   "name": "Hummer",
+   "slug": "hummer"
+  },
+  {
+   "id": 4747,
+   "name": "Ineos",
+   "slug": "ineos"
+  },
+  {
+   "id": 36,
+   "name": "Infiniti",
+   "slug": "infiniti"
+  },
+  {
+   "id": 37,
+   "name": "Isuzu",
+   "slug": "isuzu"
+  },
+  {
+   "id": 4695,
+   "name": "Jac",
+   "slug": "jac"
+  },
+  {
+   "id": 11810,
+   "name": "Jaecoo",
+   "slug": "jaecoo"
+  },
+  {
+   "id": 39,
+   "name": "Jaguar",
+   "slug": "jaguar"
+  },
+  {
+   "id": 11802,
+   "name": "Jetour",
+   "slug": "jetour"
+  },
+  {
+   "id": 42,
+   "name": "Königsegg",
+   "slug": "konigsegg"
+  },
+  {
+   "id": 43,
+   "name": "Lada",
+   "slug": "lada"
+  },
+  {
+   "id": 44,
+   "name": "Lamborghini",
+   "slug": "lamborghini"
+  },
+  {
+   "id": 45,
+   "name": "Lancia",
+   "slug": "lancia"
+  },
+  {
+   "id": 46,
+   "name": "Land Rover",
+   "slug": "land-rover"
+  },
+  {
+   "id": 47,
+   "name": "Landwind",
+   "slug": "landwind"
+  },
+  {
+   "id": 4558,
+   "name": "Leapmotor",
+   "slug": "leapmotor"
+  },
+  {
+   "id": 11813,
+   "name": "Lepas",
+   "slug": "lepas"
+  },
+  {
+   "id": 48,
+   "name": "Lexus",
+   "slug": "lexus"
+  },
+  {
+   "id": 49,
+   "name": "Ligier",
+   "slug": "ligier"
+  },
+  {
+   "id": 50,
+   "name": "Lincoln",
+   "slug": "lincoln"
+  },
+  {
+   "id": 51,
+   "name": "Lotus",
+   "slug": "lotus"
+  },
+  {
+   "id": 4696,
+   "name": "Lucid",
+   "slug": "lucid"
+  },
+  {
+   "id": 4089,
+   "name": "Lynk & Co",
+   "slug": "lynk-co"
+  },
+  {
+   "id": 52,
+   "name": "Mahindra",
+   "slug": "mahindra"
+  },
+  {
+   "id": 53,
+   "name": "Maserati",
+   "slug": "maserati"
+  },
+  {
+   "id": 4698,
+   "name": "Maxus",
+   "slug": "saic-motor"
+  },
+  {
+   "id": 54,
+   "name": "Maybach",
+   "slug": "maybach"
+  },
+  {
+   "id": 4559,
+   "name": "McLaren",
+   "slug": "mclaren"
+  },
+  {
+   "id": 57,
+   "name": "MG",
+   "slug": "mg"
+  },
+  {
+   "id": 58,
+   "name": "MINI",
+   "slug": "mini"
+  },
+  {
+   "id": 60,
+   "name": "Morgan",
+   "slug": "morgan"
+  },
+  {
+   "id": 4560,
+   "name": "Moskvitch",
+   "slug": "moskvitch"
+  },
+  {
+   "id": 4093,
+   "name": "NIO",
+   "slug": "nio"
+  },
+  {
+   "id": 62,
+   "name": "NSU",
+   "slug": "nsu"
+  },
+  {
+   "id": 63,
+   "name": "Oldsmobile",
+   "slug": "oldsmobile"
+  },
+  {
+   "id": 11809,
+   "name": "Omoda",
+   "slug": "omoda"
+  },
+  {
+   "id": 66,
+   "name": "Piaggio",
+   "slug": "piaggio"
+  },
+  {
+   "id": 67,
+   "name": "Plymouth",
+   "slug": "plymouth"
+  },
+  {
+   "id": 4090,
+   "name": "Polestar",
+   "slug": "polestar"
+  },
+  {
+   "id": 68,
+   "name": "Pontiac",
+   "slug": "pontiac"
+  },
+  {
+   "id": 69,
+   "name": "Porsche",
+   "slug": "porsche"
+  },
+  {
+   "id": 70,
+   "name": "Proton",
+   "slug": "proton"
+  },
+  {
+   "id": 11859,
+   "name": "Rimac",
+   "slug": "rimac"
+  },
+  {
+   "id": 72,
+   "name": "Rolls Royce",
+   "slug": "rolls-royce"
+  },
+  {
+   "id": 73,
+   "name": "Rover",
+   "slug": "rover"
+  },
+  {
+   "id": 74,
+   "name": "Saab",
+   "slug": "saab"
+  },
+  {
+   "id": 105,
+   "name": "Samand",
+   "slug": "samand"
+  },
+  {
+   "id": 75,
+   "name": "Santana",
+   "slug": "santana"
+  },
+  {
+   "id": 78,
+   "name": "Smart",
+   "slug": "smart"
+  },
+  {
+   "id": 79,
+   "name": "Spyker",
+   "slug": "spyker"
+  },
+  {
+   "id": 80,
+   "name": "Ssangyong - KGM",
+   "slug": "ssangyong"
+  },
+  {
+   "id": 81,
+   "name": "Subaru",
+   "slug": "subaru"
+  },
+  {
+   "id": 1324,
+   "name": "SWM",
+   "slug": "swm"
+  },
+  {
+   "id": 83,
+   "name": "Talbot",
+   "slug": "talbot"
+  },
+  {
+   "id": 84,
+   "name": "Tata",
+   "slug": "tata"
+  },
+  {
+   "id": 103,
+   "name": "Tesla",
+   "slug": "tesla"
+  },
+  {
+   "id": 4369,
+   "name": "Togg",
+   "slug": "togg"
+  },
+  {
+   "id": 86,
+   "name": "Trabant",
+   "slug": "trabant"
+  },
+  {
+   "id": 87,
+   "name": "Triumph",
+   "slug": "triumph"
+  },
+  {
+   "id": 88,
+   "name": "TVR",
+   "slug": "tvr"
+  },
+  {
+   "id": 4368,
+   "name": "Voyah",
+   "slug": "voyah"
+  },
+  {
+   "id": 91,
+   "name": "Wartburg",
+   "slug": "wartburg"
+  },
+  {
+   "id": 4095,
+   "name": "WEY",
+   "slug": "wey"
+  },
+  {
+   "id": 92,
+   "name": "Wiesmann",
+   "slug": "wiesmann"
+  },
+  {
+   "id": 3458,
+   "name": "XEV",
+   "slug": "xev"
+  },
+  {
+   "id": 1786,
+   "name": "Xiaomi",
+   "slug": "xiaomi"
+  },
+  {
+   "id": 4152,
+   "name": "XPeng",
+   "slug": "xpeng"
+  },
+  {
+   "id": 94,
+   "name": "Zastava",
+   "slug": "zastava"
+  },
+  {
+   "id": 4091,
+   "name": "Zeekr",
+   "slug": "zeekr"
+  }
+ ]
+}

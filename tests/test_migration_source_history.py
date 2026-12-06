@@ -9,7 +9,7 @@ from scripts.bootstrap_integration_test_database import bootstrap
 
 ROOT = Path(__file__).resolve().parents[1]
 # Reviewed but NOT yet applied; move into applied-history.json only after it is applied.
-PENDING: set[str] = set()
+PENDING: set[str] = {'supabase/migrations/20261207090000_brand_stock.sql'}
 
 
 class MigrationSourceTests(unittest.TestCase):

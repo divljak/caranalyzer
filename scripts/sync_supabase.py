@@ -22,15 +22,17 @@ TABLES = ('car_listings', 'listing_snapshots', 'scraping_logs', 'website_collect
           'website_collection_runs', 'website_listing_states', 'website_listing_checks')
 PROTECTED = ('dealer_model_searches', 'dealer_candidates', 'dealer_listing_details', 'dealer_source_pauses')
 # Backed up and restored, never delivered/synchronized. EVENTS are applied live and required;
-# OPTIONAL tables (market panel, migration 20261206120000) are included whenever they exist.
+# OPTIONAL tables (market panel, migration 20261206120000; brand stock, migration 20261207090000) are included
+# whenever they exist.
 EVENTS = ('listing_disappearances',)
-OPTIONAL = ('model_stock_observations', 'model_panel_listings', 'listing_specs', 'market_panel_budget')
+OPTIONAL = ('model_stock_observations', 'model_panel_listings', 'listing_specs', 'market_panel_budget',
+            'brand_stock_observations', 'brand_stock_budget')
 BASE_BACKUP = TABLES + ('dealer_vehicle_labels',) + PROTECTED
 REQUIRED_BACKUP = BASE_BACKUP + EVENTS
 ORDER_KEYS = {'car_listings': 'listing_id', 'website_listing_states': 'listing_id', 'dealer_candidates': 'listing_id',
               'dealer_listing_details': 'listing_id', 'dealer_vehicle_labels': 'listing_id',
               'model_panel_listings': 'listing_id', 'listing_specs': 'listing_id',
-              'dealer_source_pauses': 'source', 'market_panel_budget': 'day'}
+              'dealer_source_pauses': 'source', 'market_panel_budget': 'day', 'brand_stock_budget': 'day'}
 IMMUTABLE = {'listing_snapshots', 'website_listing_checks'}
 IDENTITY = {'listing_snapshots': ('listing_id', 'observed_at'), 'scraping_logs': ('session_id',),
             'website_collection_runs': ('session_id',), 'website_listing_checks': ('listing_id', 'run_id', 'checked_at')}

@@ -25,7 +25,7 @@ TABLES = {'car_listings','listing_snapshots','scraping_logs','website_collection
           'dealer_candidates','dealer_listing_details','dealer_source_pauses'}
 # Newer archives also hold the disappearance events and, once migrated, the market-panel tables.
 EXTRA_TABLES = {'listing_disappearances','model_stock_observations','model_panel_listings','listing_specs',
-                'market_panel_budget'}
+                'market_panel_budget','brand_stock_observations','brand_stock_budget'}
 
 
 def covered(names):
