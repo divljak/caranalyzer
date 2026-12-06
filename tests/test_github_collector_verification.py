@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 from scripts.github_collector_verification import (
     ConfigurationError,
+    DIAGNOSTIC_KEYS,
     HOST,
     PROJECT,
     encrypt_latest_backup,
@@ -236,3 +237,66 @@ class DailyWorkflowPanelTests(unittest.TestCase):
         self.assertGreaterEqual(minutes, 90)
         self.assertGreater(ACTIONS_UNFINISHED.total_seconds() / 60, minutes)
 
+
+class BrandStockWrapperTests(unittest.TestCase):
+    ENV = {'GITHUB_ACTIONS': 'true', 'COLLECTOR_DB_PASSWORD': 'x', 'BACKUP_DB_PASSWORD': 'y',
+           'GITHUB_EVENT_NAME': 'schedule', 'COLLECTOR_RUN_MODE': 'brand-stock',
+           'GITHUB_WORKFLOW_REF': 'divljak/caranalyzer/.github/workflows/brand-stock.yml@refs/heads/main'}
+
+    def run_it(self, env=None, **kwargs):
+        runner = Mock(return_value=SimpleNamespace(returncode=0))
+        status = run_verification('img', environ={**self.ENV, **(env or {})}, runner=runner, **kwargs)
+        return status, runner
+
+    def test_brand_stock_workflow_may_collect_and_the_flag_reaches_the_container(self):
+        status, runner = self.run_it(collect=True, brand_stock=True)
+        self.assertEqual(0, status)
+        command = runner.call_args.args[0]
+        self.assertIn('--brand-stock', command)
+        self.assertNotIn('--market-panel', command)
+        self.assertNotIn('--verify-only', command)
+
+    def test_other_workflows_cannot_start_it(self):
+        daily = {'GITHUB_WORKFLOW_REF': 'divljak/caranalyzer/.github/workflows/daily-collect.yml@refs/heads/main',
+                 'COLLECTOR_RUN_MODE': 'daily'}
+        with self.assertRaises(ConfigurationError):
+            self.run_it(daily, collect=True, brand_stock=True)
+        with self.assertRaises(ConfigurationError):  # right workflow file, wrong run mode
+            self.run_it({'COLLECTOR_RUN_MODE': 'daily'}, collect=True, brand_stock=True)
+        with self.assertRaises(ConfigurationError):  # brand-stock mode from another file
+            self.run_it({'GITHUB_WORKFLOW_REF': 'divljak/caranalyzer/.github/workflows/other.yml@refs/heads/main'},
+                        collect=True, brand_stock=True)
+        with self.assertRaises(ConfigurationError):  # without --collect
+            self.run_it(brand_stock=True)
+        with self.assertRaises(ConfigurationError):  # never combined with the panel
+            self.run_it(collect=True, brand_stock=True, market_panel=True)
+
+    def test_diagnostics_keep_the_brand_summary(self):
+        self.assertIn('brand_stock', DIAGNOSTIC_KEYS)
+
+
+class BrandStockWorkflowTests(unittest.TestCase):
+    text = (Path(__file__).resolve().parent.parent / '.github/workflows/brand-stock.yml').read_text(encoding='utf-8')
+
+    def test_the_schedule_needs_the_opt_in_variable_and_a_manual_run_does_not(self):
+        self.assertIn("if: github.event_name != 'schedule' || vars.BRAND_STOCK_ENABLED == 'true'", self.text)
+        self.assertIn('workflow_dispatch:', self.text)
+        self.assertIn('cron: "30 12 * * 0"', self.text)  # Sunday
+
+    def test_timeout_covers_the_run_and_it_shares_the_collector_concurrency_group(self):
+        self.assertIn('timeout-minutes: 75', self.text)
+        self.assertIn('group: car-analyzer-collector', self.text)
+        self.assertIn('cancel-in-progress: false', self.text)
+        self.assertIn('COLLECTOR_RUN_MODE: brand-stock', self.text)
+        self.assertIn('--collect --brand-stock', self.text)
+        self.assertNotIn('--market-panel', self.text)
+
+    def test_daily_workflow_never_runs_it(self):
+        daily = (Path(__file__).resolve().parent.parent / '.github/workflows/daily-collect.yml').read_text(encoding='utf-8')
+        self.assertNotIn('brand', daily.lower())
+
+    def test_expected_runtime_fits_the_limit(self):
+        # 137 brands + the brand list, 15 s apart, ~1 s per response, plus build and two backups.
+        minutes = 138 * 16 / 60 + 3 + 3
+        self.assertLess(minutes, 75)
+        self.assertGreater(minutes, 30)

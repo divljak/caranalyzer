@@ -23,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from database.models import create_engine_and_session
 from database.market_panel import DEFAULT_CONFIG as PANEL_CONFIG, load_config as load_panel_config
+from database.brand_stock import brand_overview, load_brand_rows, tables_missing as brand_tables_missing, tracked_models_by_brand
 import market_metrics
 from scrapers.olx_listing_details import DETAILS_DDL, DetailsUnavailable, fetch_transmission, store_transmission, details_resume_at, pause_details
 from market_labels import LABEL_DDL, refresh_labels
@@ -99,7 +100,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosted_hosts() if HOSTED
 DASHBOARD_KEY_ENV = 'DASHBOARD_ACCESS_KEY'
 DASHBOARD_COOKIE = 'garaza_dashboard'
 DASHBOARD_COOKIE_DAYS = 90
-DASHBOARD_PAGES = ('/brzo', '/provjeri')
+DASHBOARD_PAGES = ('/brzo', '/provjeri', '/pregled')
 DASHBOARD_PREFIXES = ('/provjeri/', '/api/panel/', '/assets/')
 DASHBOARD_ACCESS_PATHS = ('/pristup', '/api/dashboard-access')
 DASHBOARD_ACCESS_PAGE = """<!doctype html><html lang="bs"><head><meta charset="utf-8">
@@ -761,6 +762,26 @@ def panel_overview(level: Literal['model', 'band', 'engine'] = 'engine'):
     return result
 
 
+@app.get('/api/panel/brands')
+def panel_brands():
+    """Pregled marki: every OLX car brand by active ads, with the week-over-week change.
+
+    Before migration 20261207090000 is applied (or before the first weekly run) the answer is an empty list
+    with `installed: false`; any other database error stays a generic 503.
+    """
+    rows, installed = [], True
+    try:
+        with engine.connect() as connection:
+            rows = load_brand_rows(connection, panel_now())
+    except (ProgrammingError, OperationalError) as error:
+        if not brand_tables_missing(error):
+            raise
+        installed = False
+    result = brand_overview(rows, tracked_models_by_brand(panel_config().models))
+    result['installed'] = installed
+    return result
+
+
 @app.get('/api/panel/models')
 def panel_models(request: Request):
     """Config only (no database). `access` tells the UI to hide the other pages behind the link gate."""
@@ -823,6 +844,7 @@ def favicon():
 @app.get('/brzo')
 @app.get('/provjeri')
 @app.get('/provjeri/{model_key}')
+@app.get('/pregled')
 @app.get('/market')
 @app.get('/compare')
 @app.get('/following')

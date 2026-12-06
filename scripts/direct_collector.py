@@ -104,6 +104,36 @@ def run_panel(db, store, browser, config, report):
     return panel
 
 
+def run_brand_stock(args, result):
+    """Weekly brand stock: one light API search per car brand. No feed, no browser, no ad pages.
+
+    Needs migration 20261207090000_brand_stock.sql. Without it this logs a clear line and exits 0 before any
+    OLX request. Same advisory lock, preflight and before/after backups as the daily run.
+    """
+    from database.db_manager import db_manager
+    from database.brand_stock import BrandStockStore
+    from run_brand_stock import collect_brand_stock, exit_code as brand_exit_code
+    from scrapers.olx_brand_stock import BrandApiClient
+    backup_engine = private_engine(args.backup_credentials, 'car_analyzer_backup')
+    result['connection'] = preflight(db_manager.engine, 'car_analyzer_collector')
+    preflight(backup_engine, 'car_analyzer_backup')
+    store = BrandStockStore(db_manager.engine)
+    with pinned_collection(db_manager, store):
+        result['before'] = backup(backup_engine, args.state_dir, 'before')
+        if store.installed():
+            result['brand_stock'] = collect_brand_stock(store, BrandApiClient())
+        else:
+            print('Brand stock tables are not installed (migration 20261207090000_brand_stock.sql is not applied): '
+                  'nothing to do, no OLX request was made.', file=sys.stderr)
+            result['brand_stock'] = {'status': 'skipped', 'stopped_reason': 'migration_not_applied',
+                                     'requests_used': 0, 'observed': 0}
+        status = brand_exit_code(result['brand_stock'])
+        result['after'] = backup(backup_engine, args.state_dir, 'after')
+        result['backup_verified'] = True
+        private_json(args.state_dir / 'latest-direct-backup.json', result)
+    return status
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--credentials', type=Path, required=True)
@@ -114,15 +144,23 @@ def main(argv=None):
     parser.add_argument('--market-panel', action='store_true',
                         help='Also read page 1 of each tracked model (config/tracked_models.json)')
     parser.add_argument('--panel-config', type=Path, default=None)
+    # Weekly, separate workflow (brand-stock.yml). Replaces the daily run; never combined with it.
+    parser.add_argument('--brand-stock', action='store_true',
+                        help='Weekly brand stock overview (all car brands) instead of the daily collection')
     args = parser.parse_args(argv)
+    if args.brand_stock and (args.verify_only or args.market_panel):
+        parser.error('--brand-stock cannot be combined with --verify-only or --market-panel')
     os.environ['CAR_ANALYZER_COLLECTOR'] = 'supabase'
     os.environ['COLLECTOR_CREDENTIAL_FILE'] = str(args.credentials)
     # Errors are reduced to classes below; neither URLs nor SQL parameters are logged.
     logging.basicConfig(level=logging.WARNING)
     result = {'started_at': stamp(), 'architecture': 'direct_supabase', 'verify_only': args.verify_only,
-              'market_panel_enabled': args.market_panel}
+              'market_panel_enabled': args.market_panel, 'brand_stock_enabled': args.brand_stock}
     status = 1
     try:
+        if args.brand_stock:
+            status = run_brand_stock(args, result)
+            return status  # the finally block below still writes the attempt marker and prints the summary
         from database.db_manager import db_manager
         from database.collection_priority import PriorityWebsiteStore
         from run_website_sync import utcnow, sync
