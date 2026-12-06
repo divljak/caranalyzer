@@ -6,7 +6,7 @@
 > `scripts/collector_health.py` now defaults to `--schedule actions`:
 >
 > - the schedule is judged only from `website_collection_runs` in Supabase: `schedule_missed` (critical)
->   when no run started on the current UTC day by 09:40 UTC + 75 minutes; `run_unfinished` after 60 minutes;
+>   when no run started on the current UTC day by 09:40 UTC + 75 minutes; `run_unfinished` after 105 minutes;
 > - the systemd timer/service, the local `latest-direct-attempt.json` and the local backup files are no
 >   longer judged (backups are now encrypted Actions artifacts), so the always-firing `schedule_disabled`,
 >   `pipeline_failed` and `backup_*` issues are gone;
