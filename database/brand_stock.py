@@ -35,7 +35,7 @@ WOW_MAX_DAYS = 16
 HISTORY_DAYS = 120
 
 CAVEAT = 'Broj oglasa po marki; ne govori koliko se brzo prodaju.'
-EMPTY_STATE = 'Podaci se skupljaju, prvi pregled stize nakon prve nedjeljne provjere.'
+EMPTY_STATE = 'Podaci se skupljaju, prvi pregled stiže nakon prve nedjeljne provjere.'
 
 
 class BrandBudgetExhausted(BudgetExhausted):

@@ -49,6 +49,14 @@
       "source_sha256": "02ef1ea655c94e9132937f25f8426ea561b4c84235626526129295c0504224b5",
       "applied_statement_sha256": "02ef1ea655c94e9132937f25f8426ea561b4c84235626526129295c0504224b5",
       "comparison": "byte_exact"
+    },
+    {
+      "version": "20261206181629",
+      "name": "brand_stock",
+      "file": "supabase/migrations/20261207090000_brand_stock.sql",
+      "source_sha256": "73fd39cc03e22c8d3ed71850b61d32d289d2dc54371babc67c417417059752d7",
+      "applied_statement_sha256": "73fd39cc03e22c8d3ed71850b61d32d289d2dc54371babc67c417417059752d7",
+      "comparison": "byte_exact"
     }
   ],
   "manual_history": [
