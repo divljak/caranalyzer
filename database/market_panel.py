@@ -43,7 +43,9 @@ MAX_WINDOW_GAP = timedelta(days=7)
 
 RESERVED_PARAMS = {'category_id', 'sort_by', 'order', 'page'}
 PARAM_NAME = re.compile(r'[a-z][a-z0-9_\[\]]{0,40}')
-PARAM_VALUE = re.compile(r'[0-9A-Za-z_,.\- ]{1,60}')
+# Family filters (BMW Serija 3/5, Mercedes C/E/GLC '(Svi)') are one comma-separated id list.
+# The longest current value is 103 characters (mercedes-glc).
+PARAM_VALUE = re.compile(r'[0-9A-Za-z_,.\- ]{1,200}')
 KEY = re.compile(r'[a-z0-9][a-z0-9-]{1,40}')
 
 
@@ -160,7 +162,9 @@ def panel_search_url(olx_params, page=1):
     from urllib.parse import urlencode
     params = {'category_id': 18, 'sort_by': 'date', 'order': 'desc', 'page': page}
     params.update(sorted((olx_params or {}).items()))
-    return 'https://olx.ba/pretraga?' + urlencode(params)
+    # Keep commas in family model lists (e.g. models=129,1697,...) unencoded, as OLX itself writes them.
+    # urlencode would otherwise turn them into %2C; doseq is off, so the list stays one parameter.
+    return 'https://olx.ba/pretraga?' + urlencode(params, safe=',')
 
 
 def window_drops(previous_ids, current_ids):

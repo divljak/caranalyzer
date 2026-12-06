@@ -115,7 +115,7 @@ class PanelApiTests(unittest.TestCase):
             body = self.client.get('/api/panel/models').json()
         self.assertEqual('full', body['access'])
         golf = next(m for m in body['models'] if m['key'] == 'vw-golf')
-        self.assertEqual(('VW Golf', False), (golf['label'], golf['tracked_on_olx']))
+        self.assertEqual(('VW Golf', True), (golf['label'], golf['tracked_on_olx']))
         self.assertIn('Golf 7', golf['generations'])
 
     def test_panel_endpoints_are_read_only(self):

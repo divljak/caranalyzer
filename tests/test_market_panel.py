@@ -52,6 +52,10 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(len({m.key for m in config.models}), len(config.models))
         golf = config.by_key()['vw-golf']
         self.assertEqual((2012, 2019), golf.generations['Golf 7'])
+        self.assertEqual([], config.missing_olx_params())
+        family = config.by_key()['bmw-serija-3'].olx_params['models']
+        self.assertIn(',', family)
+        self.assertIn('models=' + family, panel_search_url(config.by_key()['bmw-serija-3'].olx_params))
 
     def test_unconfigured_models_are_listed_as_todo(self):
         self.assertEqual(['audi-a4'], parse_config(config_data()).missing_olx_params())
@@ -89,6 +93,35 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual([], load_config(path).missing_olx_params())
         ranked = rank([('BMW', '320D'), ('BMW', '318'), ('Mercedes-Benz', 'C 220'), ('Audi', 'A4')])
         self.assertEqual({'make': 'BMW', 'model': 'Serija 3', 'stored_ads': 2}, ranked[0])
+
+    def test_family_filter_keeps_the_comma_list_as_one_param(self):
+        # OLX's family '(Svi)' option puts every sub-model id in a single models= value.
+        from urllib.parse import parse_qsl, urlsplit
+        from scripts.tracked_models import params_from_url, set_params
+        family = ('129,1697,2002,8614,2001,139,2000,138,1999,137,'
+                  '1998,136,135,134,1997,133,1869,132,131,130')  # 88 chars, BMW Serija 3
+        self.assertGreater(len(family), 60)
+        pasted = f'https://olx.ba/pretraga?category_id=18&brand=11&brands=11&models={family}'
+        params = params_from_url(pasted)
+        self.assertEqual(family, params['models'])
+        self.assertEqual(['129,1697,2002,8614,2001,139,2000,138,1999,137,1998,136,135,134,1997,133,1869,132,131,130'],
+                         [v for k, v in params.items() if k == 'models'])
+        parse_config(config_data([{'key': 'bmw-serija-3', 'make': 'BMW', 'model': 'Serija 3',
+                                   'olx_params': params}]))
+        built = panel_search_url(params)
+        query = parse_qsl(urlsplit(built).query, keep_blank_values=True)
+        self.assertEqual(1, sum(1 for k, _ in query if k == 'models'))
+        self.assertEqual(family, dict(query)['models'])
+        self.assertIn('models=' + family, built)
+        self.assertNotIn('models=130', built.replace('models=' + family, ''))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'c.json'
+            path.write_text(json.dumps(config_data([
+                {'key': 'bmw-serija-3', 'make': 'BMW', 'model': 'Serija 3', 'olx_params': None}])))
+            set_params(path, 'bmw-serija-3', pasted)
+            stored = load_config(path).by_key()['bmw-serija-3'].olx_params
+            self.assertEqual(family, stored['models'])
+            self.assertIn('models=' + family, panel_search_url(stored))
 
 
 class WindowTests(unittest.TestCase):

@@ -24,7 +24,11 @@
         "Golf 8": [2019, 2026]
       },
       "engine_hints": ["1.6 TDI", "2.0 TDI", "1.4 TSI", "1.5 TSI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "89",
+        "brands": "89",
+        "models": "1587"
+      }
     },
     {
       "key": "vw-passat",
@@ -39,7 +43,11 @@
         "Passat B8": [2014, 2023]
       },
       "engine_hints": ["1.6 TDI", "2.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "89",
+        "brands": "89",
+        "models": "1596"
+      }
     },
     {
       "key": "skoda-octavia",
@@ -54,7 +62,11 @@
         "Octavia IV": [2020, 2026]
       },
       "engine_hints": ["1.6 TDI", "2.0 TDI", "1.5 TSI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "77",
+        "brands": "77",
+        "models": "1450"
+      }
     },
     {
       "key": "vw-tiguan",
@@ -68,7 +80,11 @@
         "Tiguan II": [2016, 2024]
       },
       "engine_hints": ["2.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "89",
+        "brands": "89",
+        "models": "1620"
+      }
     },
     {
       "key": "audi-a4",
@@ -83,7 +99,11 @@
         "A4 B9": [2015, 2024]
       },
       "engine_hints": ["2.0 TDI", "3.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "7",
+        "brands": "7",
+        "models": "75"
+      }
     },
     {
       "key": "audi-a6",
@@ -98,7 +118,11 @@
         "A6 C8": [2018, 2026]
       },
       "engine_hints": ["2.0 TDI", "3.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "7",
+        "brands": "7",
+        "models": "78"
+      }
     },
     {
       "key": "audi-a3",
@@ -113,7 +137,11 @@
         "A3 8Y": [2020, 2026]
       },
       "engine_hints": ["1.6 TDI", "2.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "7",
+        "brands": "7",
+        "models": "74"
+      }
     },
     {
       "key": "audi-q5",
@@ -123,7 +151,11 @@
       "stored_ads": 139,
       "year_hint": [2010, 2020],
       "engine_hints": ["2.0 TDI", "3.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "7",
+        "brands": "7",
+        "models": "84"
+      }
     },
     {
       "key": "citroen-c4",
@@ -133,7 +165,11 @@
       "stored_ads": 120,
       "year_hint": [2011, 2022],
       "engine_hints": ["1.5 BlueHDi", "1.6 BlueHDi", "1.6 HDi"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "20",
+        "brands": "20",
+        "models": "310"
+      }
     },
     {
       "key": "peugeot-3008",
@@ -143,7 +179,11 @@
       "stored_ads": 113,
       "year_hint": [2014, 2023],
       "engine_hints": ["1.5 BlueHDi", "1.6 BlueHDi", "2.0 BlueHDi"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "65",
+        "brands": "65",
+        "models": "1251"
+      }
     },
     {
       "key": "peugeot-308",
@@ -153,7 +193,11 @@
       "stored_ads": 99,
       "year_hint": [2012, 2023],
       "engine_hints": ["1.5 BlueHDi", "1.6 BlueHDi"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "65",
+        "brands": "65",
+        "models": "1256"
+      }
     },
     {
       "key": "bmw-serija-3",
@@ -167,7 +211,11 @@
         "F30": [2012, 2019],
         "G20": [2019, 2026]
       },
-      "olx_params": null
+      "olx_params": {
+        "brand": "11",
+        "brands": "11",
+        "models": "129,1697,2002,8614,2001,139,2000,138,1999,137,1998,136,135,134,1997,133,1869,132,131,130"
+      }
     },
     {
       "key": "mercedes-c-klasa",
@@ -182,7 +230,11 @@
         "W206": [2021, 2026]
       },
       "engine_hints": ["2.1 CDI", "2.2 CDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "56",
+        "brands": "56",
+        "models": "891,909,908,2094,907,2093,906,905,904,903,902,901,900,899,898,897,896,895,894,893,892"
+      }
     },
     {
       "key": "bmw-serija-5",
@@ -196,7 +248,11 @@
         "F10": [2010, 2017],
         "G30": [2017, 2023]
       },
-      "olx_params": null
+      "olx_params": {
+        "brand": "11",
+        "brands": "11",
+        "models": "140,1699,154,153,152,151,150,149,148,147,146,145,144,143,2013,142,141"
+      }
     },
     {
       "key": "opel-astra",
@@ -206,7 +262,11 @@
       "stored_ads": 89,
       "year_hint": [2005, 2017],
       "engine_hints": ["1.6 CDTI", "1.7 CDTI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "64",
+        "brands": "64",
+        "models": "1213"
+      }
     },
     {
       "key": "vw-polo",
@@ -220,7 +280,11 @@
         "Polo AW": [2017, 2026]
       },
       "engine_hints": ["1.2 TDI", "1.4 TDI", "1.6 TDI", "1.0 TSI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "89",
+        "brands": "89",
+        "models": "1599"
+      }
     },
     {
       "key": "mercedes-e-klasa",
@@ -234,7 +298,11 @@
         "W213": [2016, 2023]
       },
       "engine_hints": ["2.1 CDI", "2.2 CDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "56",
+        "brands": "56",
+        "models": "957,978,977,976,1932,975,974,8384,973,1936,972,971,970,969,968,967,966,965,964,963,962,961,960,959,958"
+      }
     },
     {
       "key": "skoda-fabia",
@@ -244,7 +312,11 @@
       "stored_ads": 84,
       "year_hint": [2003, 2015],
       "engine_hints": ["1.2 TSI", "1.4 TDI", "1.6 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "77",
+        "brands": "77",
+        "models": "1446"
+      }
     },
     {
       "key": "volvo-xc60",
@@ -253,7 +325,11 @@
       "label": "Volvo XC60",
       "stored_ads": 80,
       "year_hint": [2013, 2023],
-      "olx_params": null
+      "olx_params": {
+        "brand": "90",
+        "brands": "90",
+        "models": "1661"
+      }
     },
     {
       "key": "citroen-c3",
@@ -262,7 +338,11 @@
       "label": "Citroën C3",
       "stored_ads": 75,
       "year_hint": [2011, 2026],
-      "olx_params": null
+      "olx_params": {
+        "brand": "20",
+        "brands": "20",
+        "models": "308"
+      }
     },
     {
       "key": "mercedes-glc",
@@ -271,7 +351,11 @@
       "label": "Mercedes GLC",
       "stored_ads": 68,
       "year_hint": [2016, 2023],
-      "olx_params": null
+      "olx_params": {
+        "brand": "56",
+        "brands": "56",
+        "models": "1955,1941,11147,2122,11146,1886,8387,8386,11145,2121,1940,1844,8388,1939,8199,1807,8198,1806,10866,1890"
+      }
     },
     {
       "key": "bmw-x5",
@@ -280,7 +364,11 @@
       "label": "BMW X5",
       "stored_ads": 68,
       "year_hint": [2008, 2022],
-      "olx_params": null
+      "olx_params": {
+        "brand": "11",
+        "brands": "11",
+        "models": "190"
+      }
     },
     {
       "key": "renault-megane",
@@ -290,7 +378,11 @@
       "stored_ads": 67,
       "year_hint": [2004, 2021],
       "engine_hints": ["1.5 dCi"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "71",
+        "brands": "71",
+        "models": "1350"
+      }
     },
     {
       "key": "audi-q3",
@@ -299,7 +391,11 @@
       "label": "Audi Q3",
       "stored_ads": 64,
       "year_hint": [2012, 2022],
-      "olx_params": null
+      "olx_params": {
+        "brand": "7",
+        "brands": "7",
+        "models": "83"
+      }
     },
     {
       "key": "skoda-superb",
@@ -309,7 +405,11 @@
       "stored_ads": 63,
       "year_hint": [2011, 2022],
       "engine_hints": ["2.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "77",
+        "brands": "77",
+        "models": "1454"
+      }
     },
     {
       "key": "ford-kuga",
@@ -319,7 +419,11 @@
       "stored_ads": 60,
       "year_hint": [2010, 2021],
       "engine_hints": ["2.0 TDCi", "1.5 TDCi"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "30",
+        "brands": "30",
+        "models": "506"
+      }
     },
     {
       "key": "citroen-c5",
@@ -328,7 +432,11 @@
       "label": "Citroën C5",
       "stored_ads": 59,
       "year_hint": [2009, 2023],
-      "olx_params": null
+      "olx_params": {
+        "brand": "20",
+        "brands": "20",
+        "models": "312"
+      }
     },
     {
       "key": "vw-touran",
@@ -338,7 +446,11 @@
       "stored_ads": 59,
       "year_hint": [2005, 2017],
       "engine_hints": ["1.6 TDI", "2.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "89",
+        "brands": "89",
+        "models": "1622"
+      }
     },
     {
       "key": "audi-a5",
@@ -347,7 +459,11 @@
       "label": "Audi A5",
       "stored_ads": 59,
       "year_hint": [2009, 2020],
-      "olx_params": null
+      "olx_params": {
+        "brand": "7",
+        "brands": "7",
+        "models": "77"
+      }
     },
     {
       "key": "peugeot-2008",
@@ -356,7 +472,11 @@
       "label": "Peugeot 2008",
       "stored_ads": 58,
       "year_hint": [2015, 2025],
-      "olx_params": null
+      "olx_params": {
+        "brand": "65",
+        "brands": "65",
+        "models": "1792"
+      }
     },
     {
       "key": "skoda-kodiaq",
@@ -366,7 +486,11 @@
       "stored_ads": 56,
       "year_hint": [2018, 2023],
       "engine_hints": ["2.0 TDI"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "77",
+        "brands": "77",
+        "models": "1843"
+      }
     },
     {
       "key": "vw-touareg",
@@ -375,7 +499,11 @@
       "label": "VW Touareg",
       "stored_ads": 55,
       "year_hint": [2010, 2021],
-      "olx_params": null
+      "olx_params": {
+        "brand": "89",
+        "brands": "89",
+        "models": "1621"
+      }
     },
     {
       "key": "bmw-x3",
@@ -384,7 +512,11 @@
       "label": "BMW X3",
       "stored_ads": 54,
       "year_hint": [2005, 2019],
-      "olx_params": null
+      "olx_params": {
+        "brand": "11",
+        "brands": "11",
+        "models": "189"
+      }
     },
     {
       "key": "ford-focus",
@@ -394,7 +526,11 @@
       "stored_ads": 53,
       "year_hint": [2004, 2020],
       "engine_hints": ["1.6 TDCi", "1.5 TDCi"],
-      "olx_params": null
+      "olx_params": {
+        "brand": "30",
+        "brands": "30",
+        "models": "498"
+      }
     },
     {
       "key": "bmw-x1",
@@ -403,7 +539,11 @@
       "label": "BMW X1",
       "stored_ads": 49,
       "year_hint": [2010, 2021],
-      "olx_params": null
+      "olx_params": {
+        "brand": "11",
+        "brands": "11",
+        "models": "188"
+      }
     }
   ]
 }
