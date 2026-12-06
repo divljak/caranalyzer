@@ -82,7 +82,7 @@ nakon ~3–4 sedmice praćenja." until a group passes the confidence gate.
 
 ## Turning it on (Ogi)
 
-1. Apply `supabase/migrations/20261206120000_market_panel.sql` (reviewed, not applied by this PR). It also
+1. ~~Apply `supabase/migrations/20261206120000_market_panel.sql`~~ Done: applied live on 6 Dec 2026 as version 20261206132202. It also
    lets `car_analyzer_app` read `listing_disappearances` and the `listing_market_days*` views.
 2. Fill the OLX filters. For each model: open olx.ba, choose Automobili, the make and the model, copy the
    URL, then `python scripts/tracked_models.py set vw-golf '<url>'`. `python scripts/tracked_models.py todo`
