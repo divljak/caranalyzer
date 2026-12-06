@@ -311,11 +311,15 @@ class PriorityLaneTests(unittest.TestCase):
 
     def test_panel_drops_go_before_older_feed_disappearances(self):
         rows = [self.row('1', search_missing_since=self.NOW - timedelta(days=9)),
+                # A panel ad whose open event comes from the feed window only: no head start.
+                self.row('4', search_missing_since=self.NOW - timedelta(days=8), panel_model_key='vw-golf',
+                         panel_first_seen_at=self.NOW - timedelta(days=9)),
                 self.row('2', search_missing_since=self.NOW - timedelta(days=1), panel_model_key='vw-golf',
-                         panel_first_seen_at=self.NOW - timedelta(days=3))]
+                         panel_first_seen_at=self.NOW - timedelta(days=3), panel_dropped_at=self.NOW - timedelta(days=1))]
         rows.append(self.row('3'))
-        plan = select_priority(rows, self.NOW, 20, max_selected=2)  # slot 2 is the protected oldest-attempt slot
-        self.assertEqual(('2', 'search_disappeared'), (plan['selected'][0]['listing_id'], plan['selected'][0]['reason']))
+        plan = select_priority(rows, self.NOW, 20, max_selected=4)  # slot 4 is the protected oldest-attempt slot
+        self.assertEqual([('2', 'search_disappeared'), ('1', 'search_disappeared'), ('4', 'search_disappeared')],
+                         [(s['listing_id'], s['reason']) for s in plan['selected'][:3]])
 
     def test_old_panel_ads_without_a_day_30_sighting_get_a_capped_followup_lane(self):
         old = self.NOW - timedelta(days=40)

@@ -236,9 +236,9 @@ def select_priority(rows, now, limit=20, *, searches=(), excluded=(), used=0, pa
     ranked = []
     # Disappearances take a capped share of the ranked slots, oldest first, inside the same
     # allowance; whatever they do not use (or exceed) falls to the lanes below / the tail.
-    # Panel ads first: their window drop is a real disappearance hint, while most feed events
-    # are ads merely pushed out of the newest-150 window.
-    gone = sorted(lanes['search_disappeared'], key=lambda r: (r.get('panel_model_key') is None,
+    # Panel window drops first: they are a real disappearance hint, while most feed events are
+    # ads merely pushed out of the newest-150 window (also when the ad is a panel ad).
+    gone = sorted(lanes['search_disappeared'], key=lambda r: (r.get('panel_dropped_at') is None,
                                                                utc(r['search_missing_since']), r['listing_id']))
     head = max(1, int(min(capacity, 20) * DISAPPEARANCE_SHARE))
     panel = fair_lane(lanes['panel_followup'], now)
@@ -289,7 +289,8 @@ MISSING_SQL = """,
    WHERE x.listing_id=c.listing_id AND x.reappeared_on IS NULL) AS search_missing_since"""
 PANEL_SQL = """,
  (SELECT p.model_key FROM model_panel_listings p WHERE p.listing_id=c.listing_id) AS panel_model_key,
- (SELECT p.first_seen_at FROM model_panel_listings p WHERE p.listing_id=c.listing_id) AS panel_first_seen_at"""
+ (SELECT p.first_seen_at FROM model_panel_listings p WHERE p.listing_id=c.listing_id) AS panel_first_seen_at,
+ (SELECT p.dropped_at FROM model_panel_listings p WHERE p.listing_id=c.listing_id) AS panel_dropped_at"""
 INPUT_SQL = """
 SELECT c.listing_id,c.source,c.collection_method,c.first_seen_at,c.last_verified_at,
  c.year,c.mileage,c.price,c.price_status,c.fuel_type,
