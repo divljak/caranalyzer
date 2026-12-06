@@ -41,6 +41,14 @@
       "source_sha256": "dc8bf2dafccdf3abbee9330a4e42cded17c93ae3b2270dbcc6e4f88446ea0b50",
       "applied_statement_sha256": "dc8bf2dafccdf3abbee9330a4e42cded17c93ae3b2270dbcc6e4f88446ea0b50",
       "comparison": "byte_exact"
+    },
+    {
+      "version": "20261206132202",
+      "name": "market_panel",
+      "file": "supabase/migrations/20261206120000_market_panel.sql",
+      "source_sha256": "02ef1ea655c94e9132937f25f8426ea561b4c84235626526129295c0504224b5",
+      "applied_statement_sha256": "02ef1ea655c94e9132937f25f8426ea561b4c84235626526129295c0504224b5",
+      "comparison": "byte_exact"
     }
   ],
   "manual_history": [
