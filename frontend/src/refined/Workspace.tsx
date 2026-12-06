@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   BrowserRouter,
@@ -17,7 +17,9 @@ import {
   Eye,
   LayoutGrid,
   Menu,
+  Search,
   X,
+  Zap,
 } from "lucide-react";
 import type { Segment } from "../pages/dealerShared";
 import { data, demo } from "./data";
@@ -32,6 +34,10 @@ import Market from "./Market";
 import ModelAnalysis from "./ModelAnalysis";
 import Compare from "./Compare";
 import Following from "./Following";
+import FastSelling from "./FastSelling";
+import { panel } from "./panel";
+// Charts (recharts) load only when "Provjeri model" is opened.
+const ModelCheck = lazy(() => import("./ModelCheck"));
 import "./refined.css";
 
 const selectionStorage = `car-analyzer-selection-${demo ? "demo" : "local"}-v1`;
@@ -83,6 +89,13 @@ export default function Workspace() {
       queryFn: data.overview,
       retry: false,
     });
+    // "dashboard" only behind the optional production link gate: hide the other pages.
+    const access = useQuery({
+      queryKey: ["panel-models"],
+      queryFn: panel.models,
+      retry: false,
+    });
+    const dashboardOnly = access.data?.access === "dashboard";
     const href = (path: string) =>
       `${path}${demo ? (path.includes("?") ? "&" : "?") + "demo=1" : ""}`;
     const analyzeHref = (s: Segment, f = marketFilters) =>
@@ -120,7 +133,11 @@ export default function Workspace() {
       window.scrollTo({ top: 0 });
     }, [location.pathname]);
     const page =
-      location.pathname === "/compare"
+      location.pathname === "/brzo"
+        ? "fast"
+        : location.pathname.startsWith("/provjeri")
+          ? "check"
+          : location.pathname === "/compare"
         ? "compare"
         : location.pathname === "/following"
           ? "following"
@@ -139,12 +156,18 @@ export default function Workspace() {
         : page === "analysis"
           ? setAnalysisFilters
           : setMarketFilters;
-    const nav = [
-      ["/market", "Market", LayoutGrid],
-      ["/models/Škoda/Karoq", "Model analysis", ChartLine],
-      ["/compare", "Compare", Columns3],
-      ["/following", "Following", Eye],
+    const allNav = [
+      ["/brzo", "Šta se brzo prodaje", Zap, "fast"],
+      ["/provjeri", "Provjeri model", Search, "check"],
+      ["/market", "Market", LayoutGrid, "market"],
+      ["/models/Škoda/Karoq", "Model analysis", ChartLine, "analysis"],
+      ["/compare", "Compare", Columns3, "compare"],
+      ["/following", "Following", Eye, "following"],
     ] as const;
+    const nav = dashboardOnly
+      ? allNav.filter(([, , , id]) => id === "fast" || id === "check")
+      : allNav;
+    const panelPage = page === "fast" || page === "check";
     return (
       <Context.Provider
         value={{
@@ -189,29 +212,31 @@ export default function Workspace() {
               </div>
             </div>
             <nav aria-label="Workspace navigation">
-              {nav.map(([path, label, Icon]) => (
+              {nav.map(([path, label, Icon, id]) => (
                 <NavLink
                   key={label}
                   to={href(path)}
-                  className={() =>
-                    `nav-item ${(label === "Model analysis" ? page === "analysis" : page === label.toLowerCase()) ? "active" : ""}`
-                  }
-                  aria-current={
-                    (
-                      label === "Model analysis"
-                        ? page === "analysis"
-                        : page === label.toLowerCase()
-                    )
-                      ? "page"
-                      : undefined
-                  }
+                  className={() => `nav-item ${page === id ? "active" : ""}`}
+                  aria-current={page === id ? "page" : undefined}
                 >
                   <Icon size={19} />
                   {label}
                 </NavLink>
               ))}
             </nav>
-            {page === "following" ? (
+            {panelPage ? (
+              <div className="saved-note" lang="bs">
+                <h2>Praćenje modela</h2>
+                <p>
+                  Svaki dan: prva strana oglasa i broj oglasa za svaki praćeni
+                  model. Oglasi se prate dok ne nestanu s OLX-a.
+                </p>
+                <p className="muted">
+                  Nestao oglas ≠ potvrđena prodaja. Cijene su tražene, ne
+                  prodajne. Uvijek gledaj n.
+                </p>
+              </div>
+            ) : page === "following" ? (
               <div className="saved-note">
                 <h2>Saved searches</h2>
                 <p>
@@ -232,7 +257,7 @@ export default function Workspace() {
                 models={overview.data?.models ?? []}
               />
             )}
-            <div className="last-updated">
+            <div className="last-updated" hidden={panelPage}>
               <Database size={18} />
               <div>
                 <small>Last clean collection</small>
@@ -255,8 +280,20 @@ export default function Workspace() {
             <Routes>
               <Route
                 path="/"
-                element={<Navigate to={href("/market")} replace />}
+                element={<Navigate to={href("/brzo")} replace />}
               />
+              <Route path="/brzo" element={<FastSelling />} />
+              {["/provjeri", "/provjeri/:modelKey"].map((path) => (
+                <Route
+                  key={path}
+                  path={path}
+                  element={
+                    <Suspense fallback={<StateCard title="Učitavam…" loading />}>
+                      <ModelCheck />
+                    </Suspense>
+                  }
+                />
+              ))}
               <Route path="/market" element={<Market />} />
               <Route path="/models/:make/:model" element={<ModelAnalysis />} />
               <Route path="/compare" element={<Compare />} />
@@ -265,8 +302,8 @@ export default function Workspace() {
                 path="*"
                 element={
                   <StateCard title="Page not found">
-                    <Link className="primary" to={href("/market")}>
-                      Browse market
+                    <Link className="primary" to={href(dashboardOnly ? "/brzo" : "/market")}>
+                      {dashboardOnly ? "Šta se brzo prodaje" : "Browse market"}
                     </Link>
                   </StateCard>
                 }
