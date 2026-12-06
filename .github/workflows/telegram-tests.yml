@@ -16,12 +16,18 @@ on:
       - dealer_api.py
       - market_labels.py
       - market_metrics.py
+      - run_brand_stock.py
+      - scrapers/olx_brand_stock.py
+      - scripts/direct_collector.py
+      - scripts/sync_supabase.py
       - config/**
       - database/**
       - supabase/migrations/**
       - tests/test_telegram_*.py
       - tests/test_dealer_api.py
       - tests/test_dashboard_api.py
+      - tests/test_brand_stock.py
+      - tests/test_brand_overview_api.py
       - tests/test_run_outcome.py
       - tests/test_collector_health.py
       - requirements*.txt
@@ -87,6 +93,7 @@ jobs:
           tests.test_telegram_parser_round2 tests.test_telegram_improvements_5
           tests.test_telegram_qa_round3 tests.test_telegram_qa_round1
           tests.test_dealer_api tests.test_dashboard_api tests.test_hosted_runtime
+          tests.test_brand_stock tests.test_brand_overview_api
 
       - name: Run the run-outcome and health-check tests
         run: PYTHONPATH=tests .venv/bin/python -m unittest -v tests.test_run_outcome tests.test_collector_health

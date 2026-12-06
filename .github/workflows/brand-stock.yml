@@ -1,0 +1,125 @@
+name: Brand stock overview
+
+# Weekly: how many active car ads each OLX brand has (all ~137 brands, not only the tracked models).
+# One light API request per brand, 15 s apart, plus one for the brand list: ~138 requests, ~36 min.
+# See docs/MARKET_PANEL.md, "Brand stock overview".
+#
+# Off until Ogi switches it on:
+#   * the SCHEDULE only runs when the repository variable BRAND_STOCK_ENABLED is exactly "true";
+#   * a manual run (Actions -> Brand stock overview -> Run workflow) is always allowed;
+#   * even when it runs, the collector exits 0 without any OLX request while migration
+#     20261207090000_brand_stock.sql is not applied ("Brand stock tables are not installed").
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why this run was started (shown in the run name)
+        required: false
+        default: manual
+        type: string
+  schedule:
+    # Sunday 12:30 UTC = 13:30 CET / 14:30 CEST: well after the daily run (08:15 Sarajevo + up to 100 min).
+    - cron: "30 12 * * 0"
+
+run-name: >-
+  Brand stock (${{ github.event_name == 'schedule' && 'weekly schedule' || inputs.reason || 'manual' }})
+
+permissions:
+  contents: read
+
+# Same group as daily-collect.yml and collector-verify.yml: never two collectors at once (they share the
+# database lock and the 15 s spacing), never cancel one mid-run.
+concurrency:
+  group: car-analyzer-collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Read brand totals from OLX into Supabase
+    # The schedule needs the opt-in variable; a manual dispatch does not.
+    if: github.event_name != 'schedule' || vars.BRAND_STOCK_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    # Build ~3 min + 138 requests x (15 s spacing + ~1 s) ~ 37 min + before/after backups ~ 3 min = ~45 min.
+    # 75 min leaves room for a slow OLX day without letting a hung run sit for hours.
+    timeout-minutes: 75
+    steps:
+      - name: Check out
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Run wrapper unit tests
+        run: python3 -m unittest tests.test_github_collector_verification
+
+      - name: Build the pinned collector image
+        run: >-
+          docker build --platform linux/amd64
+          --file Dockerfile.collector
+          --tag "car-analyzer-collector:${GITHUB_SHA}" .
+
+      - name: Collect brand totals into Supabase
+        env:
+          COLLECTOR_DB_PASSWORD: ${{ secrets.COLLECTOR_DB_PASSWORD }}
+          BACKUP_DB_PASSWORD: ${{ secrets.BACKUP_DB_PASSWORD }}
+          COLLECTOR_RUN_MODE: brand-stock
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends age=1.1.1-1ubuntu0.24.04.3
+          python3 scripts/github_collector_verification.py \
+            --collect --brand-stock \
+            --image "car-analyzer-collector:${GITHUB_SHA}" \
+            --recipient-file deploy/recovery/car-analyzer-backup-recipient.pub \
+            --encrypted-backup "${RUNNER_TEMP}/car-analyzer-recovery-${GITHUB_RUN_ID}.json.gz.age" \
+            --diagnostics "${RUNNER_TEMP}/diagnostics/collection.json"
+
+      - name: Summarize
+        if: always()
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY" || true
+          import json, os
+          path = os.path.join(os.environ["RUNNER_TEMP"], "diagnostics", "collection.json")
+          try:
+              d = json.load(open(path))
+          except Exception as exc:
+              print(f"No collection summary ({type(exc).__name__})"); raise SystemExit
+          b = d.get("brand_stock") or {}
+          print("| field | value |\n|---|---|")
+          for k in ("status", "stopped_reason", "brand_list_source", "requests_used", "brands_planned", "observed",
+                    "skipped_already_observed", "total_ads"):
+              print(f"| {k} | {b.get(k)} |")
+          print(f"| exit_code | {d.get('exit_code')} |\n| failure_class | {d.get('failure_class')} |")
+          for f in (b.get("failures") or [])[:10]:
+              print(f"\nFailure: `{json.dumps(f, ensure_ascii=False)}`")
+          EOF
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: brand-stock-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/diagnostics/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Retain encrypted recovery snapshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: car-analyzer-recovery-${{ github.run_id }}
+          path: ${{ runner.temp }}/car-analyzer-recovery-${{ github.run_id }}.json.gz.age
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+
+  alert-on-failure:
+    name: Alert Telegram on failure
+    needs: collect
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Send the alert (secrets TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/collection_alert.py failure --run-url "$RUN_URL" --reason "The weekly brand stock run failed or stopped early (see the run log and diagnostics artifact)."

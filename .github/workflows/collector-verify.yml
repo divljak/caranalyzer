@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/collector-verify.yml
       - .github/workflows/daily-collect.yml
+      - .github/workflows/brand-stock.yml
       - deploy/trigger/**
       - Dockerfile.collector
       - requirements-collector.lock
@@ -14,6 +15,7 @@ on:
       - tests/**
       - run_website_sync.py
       - run_market_panel.py
+      - run_brand_stock.py
       - market_metrics.py
       - config/**
       - market_labels.py
@@ -69,6 +71,7 @@ jobs:
           tests.test_website_sync tests.test_disappearances
           tests.test_website_navigation tests.test_pik_layout
           tests.test_market_panel tests.test_vehicle_specs tests.test_market_metrics
+          tests.test_brand_stock
 
       - name: Check the parser against PIK markup in the image's Chromium (loopback only)
         run: >-

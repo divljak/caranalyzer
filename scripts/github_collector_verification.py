@@ -15,10 +15,12 @@ PROJECT = "ojmokmsjppkqwppmrzpv"
 HOST = "aws-0-eu-north-1.pooler.supabase.com"
 SECRET_NAMES = ("COLLECTOR_DB_PASSWORD", "BACKUP_DB_PASSWORD")
 DAILY_WORKFLOW = "/.github/workflows/daily-collect.yml@"
+BRAND_STOCK_WORKFLOW = "/.github/workflows/brand-stock.yml@"
 # Public-repo artifact: counts, timings and source URLs only. No credentials or backup content.
 DIAGNOSTIC_KEYS = ("started_at", "finished_at", "exit_code", "failure_class", "sqlstate",
                    "connection", "backup_verified", "verify_only", "collection",
-                   "market_panel_enabled", "market_panel_budget", "market_panel")
+                   "market_panel_enabled", "market_panel_budget", "market_panel",
+                   "brand_stock_enabled", "brand_stock")
 
 
 class ConfigurationError(RuntimeError):
@@ -74,7 +76,10 @@ def collection_authorized(environ):
     shadow = event == "workflow_dispatch" and environ.get("COLLECTOR_SHADOW_CONFIRMATION") == "COLLECT_ONCE"
     daily = (environ.get("COLLECTOR_RUN_MODE") == "daily" and event in {"workflow_dispatch", "schedule"}
              and DAILY_WORKFLOW in environ.get("GITHUB_WORKFLOW_REF", ""))
-    return shadow or daily
+    # Weekly brand stock: its own workflow and run mode; the daily workflow can never start it.
+    brand_stock = (environ.get("COLLECTOR_RUN_MODE") == "brand-stock" and event in {"workflow_dispatch", "schedule"}
+                   and BRAND_STOCK_WORKFLOW in environ.get("GITHUB_WORKFLOW_REF", ""))
+    return shadow or daily or brand_stock
 
 
 def write_diagnostics(state_dir, output, collect):
@@ -94,7 +99,7 @@ def write_diagnostics(state_dir, output, collect):
 
 
 def run_verification(image, environ=None, runner=subprocess.run, *, encrypted_backup=None,
-                     recipient_file=None, collect=False, diagnostics=None, market_panel=False):
+                     recipient_file=None, collect=False, diagnostics=None, market_panel=False, brand_stock=False):
     environ = dict(os.environ if environ is None else environ)
     if environ.get("GITHUB_ACTIONS") != "true":
         raise ConfigurationError("This wrapper only runs inside GitHub Actions")
@@ -103,6 +108,10 @@ def run_verification(image, environ=None, runner=subprocess.run, *, encrypted_ba
     if collect and not collection_authorized(environ):
         raise ConfigurationError(
             "Collection requires the daily workflow, or a manual dispatch with COLLECT_ONCE confirmation")
+    if brand_stock and (not collect or market_panel):
+        raise ConfigurationError("Brand stock is its own collection: use --collect, without --market-panel")
+    if brand_stock and environ.get("COLLECTOR_RUN_MODE") != "brand-stock":
+        raise ConfigurationError("Brand stock runs only from the brand-stock workflow")
     if bool(encrypted_backup) != bool(recipient_file):
         raise ConfigurationError("Encrypted backup and recipient file must be provided together")
     encrypted_backup = Path(encrypted_backup) if encrypted_backup else None
@@ -142,6 +151,9 @@ def run_verification(image, environ=None, runner=subprocess.run, *, encrypted_ba
         ]
         if not collect:
             command.append("--verify-only")
+        elif brand_stock:
+            # Weekly overview of all car brands: one light API search per brand, 15 s apart.
+            command.append("--brand-stock")
         elif market_panel:
             # Opt-in daily market panel (one page-1 search per tracked model, same budget rules).
             command.append("--market-panel")
@@ -179,6 +191,10 @@ def main(argv=None):
         "--market-panel", action="store_true",
         help="With --collect: also run the market panel (off unless explicitly requested)",
     )
+    parser.add_argument(
+        "--brand-stock", action="store_true",
+        help="With --collect: weekly brand stock overview instead of the daily collection (brand-stock workflow only)",
+    )
     args = parser.parse_args(argv)
     try:
         return run_verification(
@@ -188,6 +204,7 @@ def main(argv=None):
             collect=args.collect,
             diagnostics=args.diagnostics,
             market_panel=args.market_panel,
+            brand_stock=args.brand_stock,
         )
     except ConfigurationError as exc:
         print(str(exc), file=sys.stderr)
