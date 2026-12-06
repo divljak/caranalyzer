@@ -533,7 +533,7 @@ class OverviewMathTests(unittest.TestCase):
         self.assertEqual(([], None, None, 0), (result['brands'], result['observed_on'], result['summary']['comparable'],
                                                result['summary']['total_ads']))
         self.assertEqual('Broj oglasa po marki; ne govori koliko se brzo prodaju.', result['caveat'])
-        self.assertEqual('Podaci se skupljaju, prvi pregled stize nakon prve nedjeljne provjere.', result['empty_state'])
+        self.assertEqual('Podaci se skupljaju, prvi pregled stiže nakon prve nedjeljne provjere.', result['empty_state'])
 
 
 @unittest.skipUnless(os.getenv('DEALER_TEST_DATABASE_URL'), 'Requires the throwaway PostgreSQL built from the migrations')

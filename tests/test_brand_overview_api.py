@@ -71,7 +71,7 @@ class BrandApiTests(unittest.TestCase):
         body = response.json()
         self.assertEqual(([], None, True), (body['brands'], body['observed_on'], body['installed']))
         self.assertEqual(0, body['summary']['total_ads'])
-        self.assertEqual('Podaci se skupljaju, prvi pregled stize nakon prve nedjeljne provjere.', body['empty_state'])
+        self.assertEqual('Podaci se skupljaju, prvi pregled stiže nakon prve nedjeljne provjere.', body['empty_state'])
 
     def test_missing_tables_before_the_migration_are_an_empty_result_not_a_500(self):
         response = self.get(sqlite_engine(with_brand_tables=False))
