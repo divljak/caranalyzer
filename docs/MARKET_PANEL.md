@@ -65,6 +65,21 @@ Known biases: for high-volume models page 1 covers only 1-3 days of new ads, so 
 mostly fast disappearances; the day-30 follow-up lane is there to balance that, but it is small
 (~6 checks/day). Medians early on read short (only fast ads have had time to go).
 
+## Dashboard (`/brzo`, `/provjeri`)
+
+GET-only endpoints in `dealer_api.py`:
+
+| Endpoint | What |
+| --- | --- |
+| `/api/panel/overview?level=engine\|band\|model` | ranked groups, `avoid`, `collecting`, panel days, thresholds, caveats |
+| `/api/panel/models` | tracked models from the config (no database read) |
+| `/api/panel/models/{key}?year_min&year_max&engine&km_max` | stat cards, chart points, cheapest active ads, recently gone ads |
+
+Before the migration is applied the endpoints answer with empty data and
+`panel_installed: false`; every other database error is a generic 503. The pages show
+`n` next to every number, the caveats, and "Podaci se skupljaju — prvi pouzdan poredak
+nakon ~3–4 sedmice praćenja." until a group passes the confidence gate.
+
 ## Turning it on (Ogi)
 
 1. Apply `supabase/migrations/20261206120000_market_panel.sql` (reviewed, not applied by this PR). It also

@@ -9,16 +9,21 @@ import time
 import uuid
 import json
 import hashlib
+import hmac
 import os
 import requests
 
 from fastapi import FastAPI, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field, model_validator
+from functools import lru_cache
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from database.models import create_engine_and_session
+from database.market_panel import DEFAULT_CONFIG as PANEL_CONFIG, load_config as load_panel_config
+import market_metrics
 from scrapers.olx_listing_details import DETAILS_DDL, DetailsUnavailable, fetch_transmission, store_transmission, details_resume_at, pause_details
 from market_labels import LABEL_DDL, refresh_labels
 from database.website_tracking import create_website_tables
@@ -86,6 +91,54 @@ app = FastAPI(title='Car Analyzer · Dealer workspace', lifespan=lifespan,
               openapi_url=None if HOSTED else '/openapi.json')
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosted_hosts() if HOSTED else ['localhost', '127.0.0.1', 'testserver'])
 
+# ---------------------------------------------------------------- optional dashboard link (OFF by default)
+# Production stays closed (503). Only if DASHBOARD_ACCESS_KEY is set (>= 32 characters) may a
+# browser that opened /pristup#<key> once read the two dashboard pages and /api/panel/* there.
+# The key travels in the URL fragment, which browsers never send, so it is not in request logs;
+# the page posts it once and gets an HttpOnly cookie that is an HMAC of the key, not the key.
+DASHBOARD_KEY_ENV = 'DASHBOARD_ACCESS_KEY'
+DASHBOARD_COOKIE = 'garaza_dashboard'
+DASHBOARD_COOKIE_DAYS = 90
+DASHBOARD_PAGES = ('/brzo', '/provjeri')
+DASHBOARD_PREFIXES = ('/provjeri/', '/api/panel/', '/assets/')
+DASHBOARD_ACCESS_PATHS = ('/pristup', '/api/dashboard-access')
+DASHBOARD_ACCESS_PAGE = """<!doctype html><html lang="bs"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>Garaža</title></head><body style="background:#111;color:#eee;font:16px system-ui;padding:24px">
+<p id="m">Provjeravam link…</p><script>
+const key = decodeURIComponent(location.hash.slice(1)); history.replaceState(null, '', '/pristup');
+fetch('/api/dashboard-access', {method: 'POST', headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({key})}).then(r => { if (r.ok) location.replace('/brzo');
+  else document.getElementById('m').textContent = 'Link nije ispravan ili pristup nije uključen.'; });
+</script></body></html>"""
+
+
+def dashboard_key():
+    value = os.getenv(DASHBOARD_KEY_ENV, '')
+    return value if len(value) >= 32 else None
+
+
+def dashboard_token(key):
+    return hmac.new(key.encode(), b'garaza-dashboard-v1', hashlib.sha256).hexdigest()
+
+
+def dashboard_path(path):
+    return path in DASHBOARD_PAGES or path == '/favicon.ico' or path.startswith(DASHBOARD_PREFIXES)
+
+
+def dashboard_allowed(request):
+    """Only on a closed (non-preview) hosted deployment, and only with the env var set."""
+    key = dashboard_key()
+    if key is None:
+        return False
+    path = request.url.path
+    if path in DASHBOARD_ACCESS_PATHS:
+        return request.method in {'GET', 'HEAD', 'POST'}
+    if request.method not in {'GET', 'HEAD'} or not dashboard_path(path):
+        return False
+    return hmac.compare_digest(request.cookies.get(DASHBOARD_COOKIE, ''), dashboard_token(key))
+
+
 @app.middleware('http')
 async def private_requests(request: Request, call_next):
     # Hobby Standard Protection covers preview URLs. Production must stay closed.
@@ -94,7 +147,9 @@ async def private_requests(request: Request, call_next):
     telegram_digest = (request.url.path == TELEGRAM_DIGEST_PATH and
                        request.method == 'GET')
     if HOSTED and os.getenv('VERCEL_ENV') != 'preview' and not telegram_webhook and not telegram_digest:
-        return JSONResponse({'detail': 'This workspace requires a protected preview deployment'}, status_code=503)
+        if not dashboard_allowed(request):
+            return JSONResponse({'detail': 'This workspace requires a protected preview deployment'}, status_code=503)
+        request.state.dashboard_only = True
     if HOSTED and (request.url.path.startswith('/api/candidates') or
                    request.url.path.startswith('/api/transmission-jobs') or
                    request.url.path == '/api/model-transmission'):
@@ -659,6 +714,101 @@ def remove_candidate(listing_id: str):
         connection.execute(text('DELETE FROM dealer_candidates WHERE listing_id=:id'), {'id': listing_id})
     return {'removed': listing_id}
 
+# ---------------------------------------------------------------- market panel dashboard (read-only)
+
+@lru_cache(maxsize=1)
+def panel_config():
+    return load_panel_config(PANEL_CONFIG)
+
+
+def panel_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _panel_tables_missing(error):
+    # PostgreSQL undefined_table, or SQLite's "no such table": the panel migration is not applied yet.
+    code = getattr(getattr(error, 'orig', None), 'pgcode', None)
+    return code == '42P01' or 'no such table' in str(getattr(error, 'orig', error))
+
+
+def read_panel(model_key=None):
+    """(observations, listing rows, installed). Any other database error stays a 503."""
+    try:
+        with engine.connect() as connection:
+            observations, listing_rows = market_metrics.load_panel(connection, panel_now(), model_key=model_key)
+        return observations, listing_rows, True
+    except (ProgrammingError, OperationalError) as error:
+        if not _panel_tables_missing(error):
+            raise
+        return [], [], False
+
+
+def panel_model_list(config):
+    return [{'key': m.key, 'label': m.label, 'make': m.make, 'model': m.model,
+             'generations': {k: list(v) for k, v in m.generations.items()},
+             'engine_hints': list(m.engine_hints), 'year_hint': list(m.year_hint) if m.year_hint else None,
+             'tracked_on_olx': m.configured} for m in config.models]
+
+
+@app.get('/api/panel/overview')
+def panel_overview(level: Literal['model', 'band', 'engine'] = 'engine'):
+    """Šta se brzo prodaje: ranked groups, the avoid list and groups still collecting data."""
+    config = panel_config()
+    observations, listing_rows, installed = read_panel()
+    result = market_metrics.dashboard(config.models, observations, listing_rows, panel_now(), level=level)
+    result.update(panel_installed=installed, models=panel_model_list(config),
+                  models_without_olx_filter=len(config.missing_olx_params()))
+    return result
+
+
+@app.get('/api/panel/models')
+def panel_models(request: Request):
+    """Config only (no database). `access` tells the UI to hide the other pages behind the link gate."""
+    return {'models': panel_model_list(panel_config()),
+            'access': 'dashboard' if getattr(request.state, 'dashboard_only', False) else 'full'}
+
+
+class DashboardAccess(BaseModel):
+    key: str = Field(max_length=200)
+
+
+@app.get('/pristup')
+def dashboard_access_page():
+    if dashboard_key() is None:
+        raise HTTPException(404, 'Not found')
+    return HTMLResponse(DASHBOARD_ACCESS_PAGE)
+
+
+@app.post('/api/dashboard-access')
+def dashboard_access(body: DashboardAccess):
+    key = dashboard_key()
+    if key is None or not hmac.compare_digest(body.key.encode(), key.encode()):
+        raise HTTPException(403, 'Invalid link')
+    response = JSONResponse({'ok': True})
+    response.set_cookie(DASHBOARD_COOKIE, dashboard_token(key), max_age=DASHBOARD_COOKIE_DAYS * 86400,
+                        httponly=True, secure=HOSTED, samesite='strict', path='/')
+    return response
+
+
+@app.get('/api/panel/models/{model_key}')
+def panel_model(model_key: str,
+                year_min: int | None = Query(default=None, ge=1950, le=2100),
+                year_max: int | None = Query(default=None, ge=1950, le=2100),
+                engine_token: str = Query(default='', alias='engine', max_length=30),
+                km_max: int | None = Query(default=None, ge=0, le=2_000_000)):
+    """Provjeri model: one tracked model with the dealer's filters."""
+    model = panel_config().by_key().get(model_key)
+    if model is None:
+        raise HTTPException(404, 'Model se ne prati')
+    if year_min is not None and year_max is not None and year_min > year_max:
+        raise HTTPException(422, 'Godište od mora biti manje ili jednako godištu do')
+    observations, listing_rows, installed = read_panel(model_key)
+    result = market_metrics.model_lookup(model, observations, listing_rows, panel_now(), year_min=year_min,
+                                         year_max=year_max, engine=engine_token.strip(), km_max=km_max)
+    result['panel_installed'] = installed
+    return result
+
+
 frontend = Path(__file__).parent / 'frontend' / 'dist'
 if (frontend / 'assets').exists():
     app.mount('/assets', StaticFiles(directory=frontend / 'assets'), name='assets')
@@ -670,6 +820,9 @@ def favicon():
     return FileResponse(frontend / 'favicon.ico')
 
 @app.get('/')
+@app.get('/brzo')
+@app.get('/provjeri')
+@app.get('/provjeri/{model_key}')
 @app.get('/market')
 @app.get('/compare')
 @app.get('/following')

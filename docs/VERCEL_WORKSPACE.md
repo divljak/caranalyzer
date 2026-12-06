@@ -3,7 +3,7 @@
 The existing React/Vite UI and FastAPI evidence API run together in Vercel's
 FastAPI runtime. Deploy from the repository root, using `vercel.json` and the
 `deploy.vercel_app:app` entrypoint. The build creates `frontend/dist`; FastAPI
-serves the UI, assets and four deep-link routes along with `/api/*` on the same
+serves the UI, assets and the deep-link routes along with `/api/*` on the same
 origin. No localhost API URL or Supabase secret is included in the browser.
 
 ## Access and target
@@ -32,6 +32,31 @@ gearbox details remain readable. Those jobs continue to belong to the local
 collector workspace. Hosted mutation requests must supply the same HTTPS origin;
 cross-site requests and unexpected hosts are rejected. API responses are uncached,
 and database failures return a generic retryable error without connection details.
+
+## Dealer dashboard pages and the optional link (off by default)
+
+`/brzo` ("Šta se brzo prodaje") and `/provjeri` ("Provjeri model") read the market
+panel through GET-only `/api/panel/*` endpoints (see `docs/MARKET_PANEL.md`). By
+default they are served exactly like the other pages: on the protected preview
+URL only. Production still returns 503.
+
+An optional share link exists for a person without a Vercel login. It is OFF unless
+`DASHBOARD_ACCESS_KEY` (at least 32 random characters) is set, and nothing in this
+repository sets it. When it is set on a non-preview deployment:
+
+- `https://<host>/pristup#<key>` opens a tiny page that posts the key once to
+  `/api/dashboard-access`. The key is in the URL fragment, which browsers never send,
+  so it does not reach request logs. A correct key sets an HttpOnly, Secure,
+  SameSite=Strict cookie (an HMAC of the key, valid 90 days) and opens `/brzo`.
+- With that cookie, only `/brzo`, `/provjeri*`, `/assets/*`, `/favicon.ico` and GET
+  `/api/panel/*` are served. Everything else (Market, Following, `/api/overview`,
+  writes) keeps returning 503. The UI hides the other pages.
+- Rotating the key revokes every cookie. Removing the variable closes production again.
+
+Turning it on would also need a production deployment (today production builds are
+skipped and production has no `DATABASE_URL`), the production host in
+`APP_ALLOWED_HOSTS`, and the panel migration applied. All of these are owner decisions
+and none were made by the dashboard change.
 
 ## Evidence and freshness
 
