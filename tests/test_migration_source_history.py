@@ -9,7 +9,7 @@ from scripts.bootstrap_integration_test_database import bootstrap
 
 ROOT = Path(__file__).resolve().parents[1]
 # Reviewed but NOT yet applied; move into applied-history.json only after it is applied.
-PENDING = set()
+PENDING = {'supabase/migrations/20261206120000_market_panel.sql'}
 
 
 class MigrationSourceTests(unittest.TestCase):
