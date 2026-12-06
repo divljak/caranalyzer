@@ -17,7 +17,8 @@ SECRET_NAMES = ("COLLECTOR_DB_PASSWORD", "BACKUP_DB_PASSWORD")
 DAILY_WORKFLOW = "/.github/workflows/daily-collect.yml@"
 # Public-repo artifact: counts, timings and source URLs only. No credentials or backup content.
 DIAGNOSTIC_KEYS = ("started_at", "finished_at", "exit_code", "failure_class", "sqlstate",
-                   "connection", "backup_verified", "verify_only", "collection")
+                   "connection", "backup_verified", "verify_only", "collection",
+                   "market_panel_enabled", "market_panel_budget", "market_panel")
 
 
 class ConfigurationError(RuntimeError):
@@ -93,7 +94,7 @@ def write_diagnostics(state_dir, output, collect):
 
 
 def run_verification(image, environ=None, runner=subprocess.run, *, encrypted_backup=None,
-                     recipient_file=None, collect=False, diagnostics=None):
+                     recipient_file=None, collect=False, diagnostics=None, market_panel=False):
     environ = dict(os.environ if environ is None else environ)
     if environ.get("GITHUB_ACTIONS") != "true":
         raise ConfigurationError("This wrapper only runs inside GitHub Actions")
@@ -141,6 +142,9 @@ def run_verification(image, environ=None, runner=subprocess.run, *, encrypted_ba
         ]
         if not collect:
             command.append("--verify-only")
+        elif market_panel:
+            # Opt-in daily market panel (one page-1 search per tracked model, same budget rules).
+            command.append("--market-panel")
         completed = runner(command, env=child_env, check=False)
         if diagnostics is not None:
             write_diagnostics(state_dir, Path(diagnostics), collect)
@@ -171,6 +175,10 @@ def main(argv=None):
         "--collect", action="store_true",
         help="Run one manually confirmed source collection instead of no-source verification",
     )
+    parser.add_argument(
+        "--market-panel", action="store_true",
+        help="With --collect: also run the market panel (off unless explicitly requested)",
+    )
     args = parser.parse_args(argv)
     try:
         return run_verification(
@@ -179,6 +187,7 @@ def main(argv=None):
             recipient_file=args.recipient_file,
             collect=args.collect,
             diagnostics=args.diagnostics,
+            market_panel=args.market_panel,
         )
     except ConfigurationError as exc:
         print(str(exc), file=sys.stderr)

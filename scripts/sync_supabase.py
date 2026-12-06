@@ -21,6 +21,16 @@ from market_labels import refresh_labels
 TABLES = ('car_listings', 'listing_snapshots', 'scraping_logs', 'website_collection_budget',
           'website_collection_runs', 'website_listing_states', 'website_listing_checks')
 PROTECTED = ('dealer_model_searches', 'dealer_candidates', 'dealer_listing_details', 'dealer_source_pauses')
+# Backed up and restored, never delivered/synchronized. EVENTS are applied live and required;
+# OPTIONAL tables (market panel, migration 20261206120000) are included whenever they exist.
+EVENTS = ('listing_disappearances',)
+OPTIONAL = ('model_stock_observations', 'model_panel_listings', 'listing_specs', 'market_panel_budget')
+BASE_BACKUP = TABLES + ('dealer_vehicle_labels',) + PROTECTED
+REQUIRED_BACKUP = BASE_BACKUP + EVENTS
+ORDER_KEYS = {'car_listings': 'listing_id', 'website_listing_states': 'listing_id', 'dealer_candidates': 'listing_id',
+              'dealer_listing_details': 'listing_id', 'dealer_vehicle_labels': 'listing_id',
+              'model_panel_listings': 'listing_id', 'listing_specs': 'listing_id',
+              'dealer_source_pauses': 'source', 'market_panel_budget': 'day'}
 IMMUTABLE = {'listing_snapshots', 'website_listing_checks'}
 IDENTITY = {'listing_snapshots': ('listing_id', 'observed_at'), 'scraping_logs': ('session_id',),
             'website_collection_runs': ('session_id',), 'website_listing_checks': ('listing_id', 'run_id', 'checked_at')}
@@ -34,8 +44,19 @@ def stamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def order_key(table):
+    return ORDER_KEYS.get(table, 'id')
+
+
+def backup_tables(connection):
+    """Required tables in restore (foreign-key) order, then the optional ones that exist."""
+    present = [name for name in OPTIONAL
+               if connection.execute(text('SELECT to_regclass(:name) IS NOT NULL'), {'name': 'public.' + name}).scalar()]
+    return REQUIRED_BACKUP + tuple(present)
+
+
 def rows(connection, table):
-    key = 'listing_id' if table in ('car_listings', 'website_listing_states', 'dealer_candidates', 'dealer_listing_details', 'dealer_vehicle_labels') else 'source' if table == 'dealer_source_pauses' else 'id'
+    key = order_key(table)
     return connection.execute(text(f'SELECT row_to_json(t) FROM (SELECT * FROM {table} ORDER BY {key}::text COLLATE "C") t')).scalars().all()
 
 

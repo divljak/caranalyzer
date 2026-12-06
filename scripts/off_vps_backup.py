@@ -23,6 +23,13 @@ FILES = PAYLOAD | {'manifest.json','restore-verified.json'}
 TABLES = {'car_listings','listing_snapshots','scraping_logs','website_collection_budget','website_collection_runs',
           'website_listing_states','website_listing_checks','dealer_vehicle_labels','dealer_model_searches',
           'dealer_candidates','dealer_listing_details','dealer_source_pauses'}
+# Newer archives also hold the disappearance events and, once migrated, the market-panel tables.
+EXTRA_TABLES = {'listing_disappearances','model_stock_observations','model_panel_listings','listing_specs',
+                'market_panel_budget'}
+
+
+def covered(names):
+    return TABLES <= set(names) <= TABLES | EXTRA_TABLES
 CAP = 512 * 1024 * 1024
 FREE_FLOOR = 5 * 1024 * 1024 * 1024
 RESERVE = 96 * 1024 * 1024
@@ -59,7 +66,7 @@ def receipt(path):
     proof = json.loads((path/'restore-verified.json').read_bytes())
     if manifest.get('format') != 1 or manifest.get('complete') is not True or set(manifest['files']) != PAYLOAD:
         raise ValueError('Incomplete archive')
-    if set(manifest['counts']) != TABLES or set(manifest['checksums']) != TABLES:
+    if not covered(manifest['counts']) or set(manifest['checksums']) != set(manifest['counts']):
         raise ValueError('Application coverage changed')
     if proof.get('manifest_sha256') != hashlib.sha256(manifest_raw).hexdigest():
         raise ValueError('Recovery receipt belongs to another manifest')
@@ -86,8 +93,8 @@ def validate_copy(path):
         decoded=f.read(128*1024*1024+1)
     if len(decoded) > 128*1024*1024: raise ValueError('Snapshot decompression exceeds bound')
     data=json.loads(decoded)
-    if data.get('format') != 1 or set(data['tables']) != TABLES: raise ValueError('Invalid copied snapshot')
-    for name in TABLES:
+    if data.get('format') != 1 or set(data['tables']) != set(manifest['counts']): raise ValueError('Invalid copied snapshot')
+    for name in manifest['counts']:
         if digest(data['tables'][name]) != manifest['checksums'][name] or len(data['tables'][name]) != manifest['counts'][name]:
             raise ValueError('Copied content checksum mismatch')
     return manifest, proof

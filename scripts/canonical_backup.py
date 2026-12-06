@@ -17,9 +17,17 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.sync_supabase import TABLES, PROTECTED, digest, rows
+from scripts.sync_supabase import BASE_BACKUP, OPTIONAL, REQUIRED_BACKUP, digest, order_key, rows
 
-NAMES = tuple(sorted(TABLES + PROTECTED + ('dealer_vehicle_labels',)))
+# A new archive needs every required table (incl. listing_disappearances) and may hold the
+# optional market-panel tables; older archives (12 tables) still validate and restore.
+NAMES = tuple(sorted(REQUIRED_BACKUP))
+ALLOWED = frozenset(REQUIRED_BACKUP) | frozenset(OPTIONAL)
+
+
+def covered(names, required=BASE_BACKUP):
+    names = set(names)
+    return set(required) <= names <= ALLOWED
 PREFIX = 'canonical-'
 MAX_BYTES = 256 * 1024 * 1024
 MIN_FREE = 512 * 1024 * 1024
@@ -29,7 +37,7 @@ KEEP_MIN = 14
 
 
 def row_sql(name):
-    key = 'listing_id' if name in ('car_listings','website_listing_states','dealer_candidates','dealer_listing_details','dealer_vehicle_labels') else 'source' if name == 'dealer_source_pauses' else 'id'
+    key = order_key(name)
     return 'SELECT row_to_json(t) FROM (SELECT * FROM public.' + quote_ident(name) + ' ORDER BY ' + quote_ident(key) + '::text COLLATE \"C\") t'
 
 
@@ -186,10 +194,11 @@ def export(credentials, root, stage):
             if c.execute(text('SELECT current_user')).scalar() != 'car_analyzer_backup':
                 raise ValueError('Unexpected database role')
             state = catalog(c)
-            if tuple(r['relname'] for r in state['tables']) != NAMES:
+            names = tuple(r['relname'] for r in state['tables'])
+            if not covered(names, REQUIRED_BACKUP):
                 raise ValueError('Application table inventory changed; review coverage')
             snapshot = c.execute(text('SELECT pg_export_snapshot()')).scalar()
-            values = {name: rows(c, name) for name in NAMES}
+            values = {name: rows(c, name) for name in names}
             checksums = {name: digest(value) for name, value in values.items()}
             role_data = role_manifest(c)
             seq = {}
@@ -234,7 +243,7 @@ def export(credentials, root, stage):
         if retained_size(root) + actual > MAX_BYTES or shutil.disk_usage(root).free < MIN_FREE:
             raise RuntimeError('Export exceeded storage policy; incomplete output discarded')
         manifest = {'format':1,'complete':True,'created_at':created.isoformat(),'stage':stage,
-                    'scope':'public application schema and all 12 tables; not platform disaster recovery',
+                    'scope':f'public application schema and all {len(values)} tables; not platform disaster recovery',
                     'database_version':version,'counts':{k:len(v) for k,v in values.items()},
                     'checksums':checksums,'files':files,'archive_bytes':actual,'storage':storage,'expired_removed':removed}
         json_write(work / 'manifest.json', manifest)
@@ -255,7 +264,7 @@ def export(credentials, root, stage):
 def validate_bundle(path):
     path = Path(path)
     manifest = json.loads((path/'manifest.json').read_text())
-    if manifest.get('format') != 1 or not manifest.get('complete') or set(manifest['counts']) != set(NAMES):
+    if manifest.get('format') != 1 or not manifest.get('complete') or not covered(manifest['counts']):
         raise ValueError('Invalid application bundle')
     expected = {'application.dump','catalog.json','roles.json','roles.sql','sequences.json','snapshot.json.gz'}
     if set(manifest['files']) != expected:
@@ -264,9 +273,9 @@ def validate_bundle(path):
         if (path/name).is_symlink() or hashlib.sha256((path/name).read_bytes()).hexdigest() != sha:
             raise ValueError('Archive file checksum mismatch')
     data = json.loads(gzip.decompress((path/'snapshot.json.gz').read_bytes()))
-    if set(data['tables']) != set(NAMES):
+    if set(data['tables']) != set(manifest['counts']):
         raise ValueError('Snapshot coverage changed')
-    for name in NAMES:
+    for name in manifest['counts']:
         if digest(data['tables'][name]) != manifest['checksums'][name] or len(data['tables'][name]) != manifest['counts'][name]:
             raise ValueError('Snapshot content checksum mismatch')
     return manifest
@@ -299,7 +308,7 @@ def verify_restore(path):
                  '--single-transaction','--exit-on-error','--no-owner','/backup/application.dump'])
         # Ask psql for exactly the same JSON rows used by the export's checksum helper.
         found = {}
-        for name in NAMES:
+        for name in sorted(manifest['counts']):
             raw = command(['docker','exec',container,'psql','-U','postgres','-d','delivery_recovery_canonical',
                            '-At','-c',row_sql(name)])
             values = [json.loads(line) for line in raw.decode().splitlines()]
