@@ -66,6 +66,29 @@ class GitHubCollectorVerificationTests(unittest.TestCase):
         self.assertNotIn("COLLECTOR_DB_PASSWORD", seen["env"])
         self.assertNotIn("BACKUP_DB_PASSWORD", seen["env"])
 
+    def test_market_panel_flag_is_passed_only_with_collection(self):
+        commands = []
+
+        def runner(command, *, env, check):
+            commands.append(command)
+            return SimpleNamespace(returncode=0)
+
+        environ = {
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "COLLECTOR_SHADOW_CONFIRMATION": "COLLECT_ONCE",
+            "COLLECTOR_DB_PASSWORD": "collector-test-only",
+            "BACKUP_DB_PASSWORD": "backup-test-only",
+            "PATH": os.environ.get("PATH", ""),
+        }
+        run_verification("car-analyzer:test", environ=environ, runner=runner, collect=True)
+        run_verification("car-analyzer:test", environ=environ, runner=runner, collect=True, market_panel=True)
+        run_verification("car-analyzer:test", environ=environ, runner=runner, collect=False, market_panel=True)
+        self.assertNotIn("--market-panel", commands[0])  # off by default
+        self.assertIn("--market-panel", commands[1])
+        self.assertNotIn("--market-panel", commands[2])  # verify-only never visits OLX
+        self.assertIn("--verify-only", commands[2])
+
     def test_daily_workflow_may_collect_but_other_workflows_may_not(self):
         base = {
             "GITHUB_ACTIONS": "true",

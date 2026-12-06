@@ -1,0 +1,409 @@
+{
+  "version": 1,
+  "about": "Tracked models for the daily market panel. Derived 2026-12-06 with scripts/tracked_models.py derive from the 14 Nov 2026 canonical snapshot (7,315 labelled OLX car ads): the 35 most frequent make+model families. Mercedes/BMW per-engine labels are merged (C 220 -> C-Klasa, 320d -> Serija 3). stored_ads = ads in that snapshot; year_hint = 10th-90th percentile model year there. generations and engine_hints are approximate UI shortcuts, not OLX filters.",
+  "olx_params_help": "null = not configured yet: the panel skips the model and makes NO request for it. Fill it with: python scripts/tracked_models.py set <key> \"<olx.ba/pretraga URL after choosing make and model>\". List the missing ones with: python scripts/tracked_models.py todo",
+  "budget": {
+    "feed_search_pages": 3,
+    "detail_checks": 20,
+    "panel_searches": 35,
+    "daily_request_cap": 60,
+    "delay_seconds": 15
+  },
+  "models": [
+    {
+      "key": "vw-golf",
+      "make": "Volkswagen",
+      "model": "Golf",
+      "label": "VW Golf",
+      "stored_ads": 691,
+      "year_hint": [2004, 2020],
+      "generations": {
+        "Golf 5": [2003, 2008],
+        "Golf 6": [2008, 2012],
+        "Golf 7": [2012, 2019],
+        "Golf 8": [2019, 2026]
+      },
+      "engine_hints": ["1.6 TDI", "2.0 TDI", "1.4 TSI", "1.5 TSI"],
+      "olx_params": null
+    },
+    {
+      "key": "vw-passat",
+      "make": "Volkswagen",
+      "model": "Passat",
+      "label": "VW Passat",
+      "stored_ads": 392,
+      "year_hint": [2006, 2020],
+      "generations": {
+        "Passat B6": [2005, 2010],
+        "Passat B7": [2010, 2014],
+        "Passat B8": [2014, 2023]
+      },
+      "engine_hints": ["1.6 TDI", "2.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "skoda-octavia",
+      "make": "Škoda",
+      "model": "Octavia",
+      "label": "Škoda Octavia",
+      "stored_ads": 301,
+      "year_hint": [2010, 2022],
+      "generations": {
+        "Octavia II": [2004, 2013],
+        "Octavia III": [2013, 2020],
+        "Octavia IV": [2020, 2026]
+      },
+      "engine_hints": ["1.6 TDI", "2.0 TDI", "1.5 TSI"],
+      "olx_params": null
+    },
+    {
+      "key": "vw-tiguan",
+      "make": "Volkswagen",
+      "model": "Tiguan",
+      "label": "VW Tiguan",
+      "stored_ads": 240,
+      "year_hint": [2010, 2024],
+      "generations": {
+        "Tiguan I": [2007, 2016],
+        "Tiguan II": [2016, 2024]
+      },
+      "engine_hints": ["2.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "audi-a4",
+      "make": "Audi",
+      "model": "A4",
+      "label": "Audi A4",
+      "stored_ads": 229,
+      "year_hint": [2006, 2019],
+      "generations": {
+        "A4 B7": [2004, 2008],
+        "A4 B8": [2008, 2015],
+        "A4 B9": [2015, 2024]
+      },
+      "engine_hints": ["2.0 TDI", "3.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "audi-a6",
+      "make": "Audi",
+      "model": "A6",
+      "label": "Audi A6",
+      "stored_ads": 204,
+      "year_hint": [2006, 2019],
+      "generations": {
+        "A6 C6": [2004, 2011],
+        "A6 C7": [2011, 2018],
+        "A6 C8": [2018, 2026]
+      },
+      "engine_hints": ["2.0 TDI", "3.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "audi-a3",
+      "make": "Audi",
+      "model": "A3",
+      "label": "Audi A3",
+      "stored_ads": 143,
+      "year_hint": [2009, 2016],
+      "generations": {
+        "A3 8P": [2003, 2012],
+        "A3 8V": [2012, 2020],
+        "A3 8Y": [2020, 2026]
+      },
+      "engine_hints": ["1.6 TDI", "2.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "audi-q5",
+      "make": "Audi",
+      "model": "Q5",
+      "label": "Audi Q5",
+      "stored_ads": 139,
+      "year_hint": [2010, 2020],
+      "engine_hints": ["2.0 TDI", "3.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "citroen-c4",
+      "make": "Citroën",
+      "model": "C4",
+      "label": "Citroën C4",
+      "stored_ads": 120,
+      "year_hint": [2011, 2022],
+      "engine_hints": ["1.5 BlueHDi", "1.6 BlueHDi", "1.6 HDi"],
+      "olx_params": null
+    },
+    {
+      "key": "peugeot-3008",
+      "make": "Peugeot",
+      "model": "3008",
+      "label": "Peugeot 3008",
+      "stored_ads": 113,
+      "year_hint": [2014, 2023],
+      "engine_hints": ["1.5 BlueHDi", "1.6 BlueHDi", "2.0 BlueHDi"],
+      "olx_params": null
+    },
+    {
+      "key": "peugeot-308",
+      "make": "Peugeot",
+      "model": "308",
+      "label": "Peugeot 308",
+      "stored_ads": 99,
+      "year_hint": [2012, 2023],
+      "engine_hints": ["1.5 BlueHDi", "1.6 BlueHDi"],
+      "olx_params": null
+    },
+    {
+      "key": "bmw-serija-3",
+      "make": "BMW",
+      "model": "Serija 3",
+      "label": "BMW Serija 3",
+      "stored_ads": 98,
+      "year_hint": [2004, 2016],
+      "generations": {
+        "E90": [2005, 2012],
+        "F30": [2012, 2019],
+        "G20": [2019, 2026]
+      },
+      "olx_params": null
+    },
+    {
+      "key": "mercedes-c-klasa",
+      "make": "Mercedes-Benz",
+      "model": "C-Klasa",
+      "label": "Mercedes C-Klasa",
+      "stored_ads": 96,
+      "year_hint": [2002, 2016],
+      "generations": {
+        "W204": [2007, 2014],
+        "W205": [2014, 2021],
+        "W206": [2021, 2026]
+      },
+      "engine_hints": ["2.1 CDI", "2.2 CDI"],
+      "olx_params": null
+    },
+    {
+      "key": "bmw-serija-5",
+      "make": "BMW",
+      "model": "Serija 5",
+      "label": "BMW Serija 5",
+      "stored_ads": 95,
+      "year_hint": [2005, 2021],
+      "generations": {
+        "E60": [2003, 2010],
+        "F10": [2010, 2017],
+        "G30": [2017, 2023]
+      },
+      "olx_params": null
+    },
+    {
+      "key": "opel-astra",
+      "make": "Opel",
+      "model": "Astra",
+      "label": "Opel Astra",
+      "stored_ads": 89,
+      "year_hint": [2005, 2017],
+      "engine_hints": ["1.6 CDTI", "1.7 CDTI"],
+      "olx_params": null
+    },
+    {
+      "key": "vw-polo",
+      "make": "Volkswagen",
+      "model": "Polo",
+      "label": "VW Polo",
+      "stored_ads": 88,
+      "year_hint": [2005, 2020],
+      "generations": {
+        "Polo 6R": [2009, 2017],
+        "Polo AW": [2017, 2026]
+      },
+      "engine_hints": ["1.2 TDI", "1.4 TDI", "1.6 TDI", "1.0 TSI"],
+      "olx_params": null
+    },
+    {
+      "key": "mercedes-e-klasa",
+      "make": "Mercedes-Benz",
+      "model": "E-Klasa",
+      "label": "Mercedes E-Klasa",
+      "stored_ads": 86,
+      "year_hint": [2006, 2019],
+      "generations": {
+        "W212": [2009, 2016],
+        "W213": [2016, 2023]
+      },
+      "engine_hints": ["2.1 CDI", "2.2 CDI"],
+      "olx_params": null
+    },
+    {
+      "key": "skoda-fabia",
+      "make": "Škoda",
+      "model": "Fabia",
+      "label": "Škoda Fabia",
+      "stored_ads": 84,
+      "year_hint": [2003, 2015],
+      "engine_hints": ["1.2 TSI", "1.4 TDI", "1.6 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "volvo-xc60",
+      "make": "Volvo",
+      "model": "XC60",
+      "label": "Volvo XC60",
+      "stored_ads": 80,
+      "year_hint": [2013, 2023],
+      "olx_params": null
+    },
+    {
+      "key": "citroen-c3",
+      "make": "Citroën",
+      "model": "C3",
+      "label": "Citroën C3",
+      "stored_ads": 75,
+      "year_hint": [2011, 2026],
+      "olx_params": null
+    },
+    {
+      "key": "mercedes-glc",
+      "make": "Mercedes-Benz",
+      "model": "GLC",
+      "label": "Mercedes GLC",
+      "stored_ads": 68,
+      "year_hint": [2016, 2023],
+      "olx_params": null
+    },
+    {
+      "key": "bmw-x5",
+      "make": "BMW",
+      "model": "X5",
+      "label": "BMW X5",
+      "stored_ads": 68,
+      "year_hint": [2008, 2022],
+      "olx_params": null
+    },
+    {
+      "key": "renault-megane",
+      "make": "Renault",
+      "model": "Megane",
+      "label": "Renault Megane",
+      "stored_ads": 67,
+      "year_hint": [2004, 2021],
+      "engine_hints": ["1.5 dCi"],
+      "olx_params": null
+    },
+    {
+      "key": "audi-q3",
+      "make": "Audi",
+      "model": "Q3",
+      "label": "Audi Q3",
+      "stored_ads": 64,
+      "year_hint": [2012, 2022],
+      "olx_params": null
+    },
+    {
+      "key": "skoda-superb",
+      "make": "Škoda",
+      "model": "Superb",
+      "label": "Škoda Superb",
+      "stored_ads": 63,
+      "year_hint": [2011, 2022],
+      "engine_hints": ["2.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "ford-kuga",
+      "make": "Ford",
+      "model": "Kuga",
+      "label": "Ford Kuga",
+      "stored_ads": 60,
+      "year_hint": [2010, 2021],
+      "engine_hints": ["2.0 TDCi", "1.5 TDCi"],
+      "olx_params": null
+    },
+    {
+      "key": "citroen-c5",
+      "make": "Citroën",
+      "model": "C5",
+      "label": "Citroën C5",
+      "stored_ads": 59,
+      "year_hint": [2009, 2023],
+      "olx_params": null
+    },
+    {
+      "key": "vw-touran",
+      "make": "Volkswagen",
+      "model": "Touran",
+      "label": "VW Touran",
+      "stored_ads": 59,
+      "year_hint": [2005, 2017],
+      "engine_hints": ["1.6 TDI", "2.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "audi-a5",
+      "make": "Audi",
+      "model": "A5",
+      "label": "Audi A5",
+      "stored_ads": 59,
+      "year_hint": [2009, 2020],
+      "olx_params": null
+    },
+    {
+      "key": "peugeot-2008",
+      "make": "Peugeot",
+      "model": "2008",
+      "label": "Peugeot 2008",
+      "stored_ads": 58,
+      "year_hint": [2015, 2025],
+      "olx_params": null
+    },
+    {
+      "key": "skoda-kodiaq",
+      "make": "Škoda",
+      "model": "Kodiaq",
+      "label": "Škoda Kodiaq",
+      "stored_ads": 56,
+      "year_hint": [2018, 2023],
+      "engine_hints": ["2.0 TDI"],
+      "olx_params": null
+    },
+    {
+      "key": "vw-touareg",
+      "make": "Volkswagen",
+      "model": "Touareg",
+      "label": "VW Touareg",
+      "stored_ads": 55,
+      "year_hint": [2010, 2021],
+      "olx_params": null
+    },
+    {
+      "key": "bmw-x3",
+      "make": "BMW",
+      "model": "X3",
+      "label": "BMW X3",
+      "stored_ads": 54,
+      "year_hint": [2005, 2019],
+      "olx_params": null
+    },
+    {
+      "key": "ford-focus",
+      "make": "Ford",
+      "model": "Focus",
+      "label": "Ford Focus",
+      "stored_ads": 53,
+      "year_hint": [2004, 2020],
+      "engine_hints": ["1.6 TDCi", "1.5 TDCi"],
+      "olx_params": null
+    },
+    {
+      "key": "bmw-x1",
+      "make": "BMW",
+      "model": "X1",
+      "label": "BMW X1",
+      "stored_ads": 49,
+      "year_hint": [2010, 2021],
+      "olx_params": null
+    }
+  ]
+}

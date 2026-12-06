@@ -17,6 +17,12 @@ POLICY = 'coverage_priority_v2'
 TRACKED_METHODS = {'olx_api', 'olx_website'}
 CANDIDATE_STATUSES = {'shortlisted', 'contacted', 'inspect'}
 DISAPPEARANCE_SHARE = 0.5  # max share of the daily allowance for ads that left a complete search
+# Market panel (only when its tables exist): panel ads that left their model's page-1 window go
+# first inside the disappearance lane, and up to this share of the slots re-checks panel ads that
+# are 30+ days old with no sighting since day 30 (their 30-day outcome is otherwise unknown).
+PANEL_FOLLOWUP_SHARE = 0.3
+PANEL_FOLLOWUP_DAYS = 30
+REMOVAL_STATES = {'removed_unconfirmed', 'source_reported_ended', 'source_reported_sold'}
 SUCCESS_OUTCOMES = {'listed', 'unavailable', 'source_reported_ended', 'source_reported_sold'}
 
 
@@ -124,7 +130,21 @@ def reason(row, searches, now=None):
         return 'followed_scope'
     if 'followed_unknown_attributes' in matches:
         return 'followed_unknown_attributes'
+    if panel_followup_due(row, now):
+        return 'panel_followup'
     return 'tracked_rotation'
+
+
+def panel_followup_due(row, now):
+    """A panel ad 30+ days old that nothing has seen since its day 30 and that is not being removed."""
+    first = utc(row.get('panel_first_seen_at'))
+    if first is None or now is None or row.get('status') in REMOVAL_STATES | {'unavailable_pending'}:
+        return False
+    mark = first + timedelta(days=PANEL_FOLLOWUP_DAYS)
+    if mark > now:
+        return False
+    seen = [utc(row.get(k)) for k in ('last_listed_at', 'last_verified_at', 'last_success_at')]
+    return not any(s is not None and s >= mark for s in seen)
 
 
 def refresh_decision(row, now, basis):
@@ -137,7 +157,7 @@ def refresh_decision(row, now, basis):
     listed_at = utc(row.get('last_listed_at'))
     interval = 1 if basis == 'candidate' else 7 if basis in {
         'new_followed_details', 'followed_scope', 'followed_unknown_attributes'} else 30
-    if basis in {'availability_recheck', 'search_disappeared'}:
+    if basis in {'availability_recheck', 'search_disappeared', 'panel_followup'}:
         return {'need': 'confirm_availability', 'interval_days': None, 'deferred_by': None}
     if row.get('status') in {'removed_unconfirmed', 'source_reported_ended', 'source_reported_sold'}:
         success = utc(row.get('last_success_at'))
@@ -216,14 +236,22 @@ def select_priority(rows, now, limit=20, *, searches=(), excluded=(), used=0, pa
     ranked = []
     # Disappearances take a capped share of the ranked slots, oldest first, inside the same
     # allowance; whatever they do not use (or exceed) falls to the lanes below / the tail.
-    gone = sorted(lanes['search_disappeared'], key=lambda r: (utc(r['search_missing_since']), r['listing_id']))
+    # Panel ads first: their window drop is a real disappearance hint, while most feed events
+    # are ads merely pushed out of the newest-150 window.
+    gone = sorted(lanes['search_disappeared'], key=lambda r: (r.get('panel_model_key') is None,
+                                                               utc(r['search_missing_since']), r['listing_id']))
     head = max(1, int(min(capacity, 20) * DISAPPEARANCE_SHARE))
+    panel = fair_lane(lanes['panel_followup'], now)
+    panel_head = max(1, int(min(capacity, 20) * PANEL_FOLLOWUP_SHARE))
     for name in ('candidate', 'availability_recheck'):
         ranked.extend(fair_lane(lanes[name], now))
     ranked.extend(gone[:head])
-    for name in ('new_followed_details', 'followed_scope', 'followed_unknown_attributes', 'tracked_rotation'):
+    for name in ('new_followed_details', 'followed_scope', 'followed_unknown_attributes'):
         ranked.extend(fair_lane(lanes[name], now))
+    ranked.extend(panel[:panel_head])
+    ranked.extend(fair_lane(lanes['tracked_rotation'], now))
     ranked.extend(gone[head:])
+    ranked.extend(panel[panel_head:])
     ranked = deque(ranked)
     oldest = deque(sorted(rows, key=attempt_order))
     selected, selected_ids = [], set()
@@ -259,6 +287,9 @@ def select_priority(rows, now, limit=20, *, searches=(), excluded=(), used=0, pa
 MISSING_SQL = """,
  (SELECT min(x.disappeared_on) FROM listing_disappearances x
    WHERE x.listing_id=c.listing_id AND x.reappeared_on IS NULL) AS search_missing_since"""
+PANEL_SQL = """,
+ (SELECT p.model_key FROM model_panel_listings p WHERE p.listing_id=c.listing_id) AS panel_model_key,
+ (SELECT p.first_seen_at FROM model_panel_listings p WHERE p.listing_id=c.listing_id) AS panel_first_seen_at"""
 INPUT_SQL = """
 SELECT c.listing_id,c.source,c.collection_method,c.first_seen_at,c.last_verified_at,
  c.year,c.mileage,c.price,c.price_status,c.fuel_type,
@@ -280,11 +311,16 @@ WHERE c.source='olx.ba' AND c.collection_method IN ('olx_api','olx_website')
 
 def load_priority_inputs(connection):
     """Use the caller's locked connection during collection, a read-only snapshot for reports."""
-    try:
-        # Savepoint: if the disappearance table is not installed yet, keep the old queue.
-        with connection.begin_nested():
-            rows = [dict(r) for r in connection.execute(text(INPUT_SQL.format(missing=MISSING_SQL))).mappings()]
-    except SQLAlchemyError:
+    rows = None
+    # Savepoints: if the panel or disappearance tables are not installed yet, keep the older queue.
+    for extra in (MISSING_SQL + PANEL_SQL, MISSING_SQL):
+        try:
+            with connection.begin_nested():
+                rows = [dict(r) for r in connection.execute(text(INPUT_SQL.format(missing=extra))).mappings()]
+            break
+        except SQLAlchemyError:
+            continue
+    if rows is None:
         rows = [dict(r) for r in connection.execute(text(INPUT_SQL.format(missing=''))).mappings()]
     searches = [r[0] for r in connection.execute(text('SELECT filters FROM dealer_model_searches ORDER BY id'))]
     return rows, searches

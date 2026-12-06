@@ -79,18 +79,48 @@ def verify_writes(c):
         tx.rollback()
 
 
+def panel_owed(store, config):
+    from run_website_sync import utcnow
+    try:
+        return (store.panel_used(utcnow()) < config.budget.panel_searches
+                and any(m.configured for m in config.models))
+    except Exception:  # panel tables not installed: nothing to run
+        return False
+
+
+def run_panel(db, store, browser, config, report):
+    """After the feed: skipped when the feed was refused/paused. Never changes the feed's result."""
+    if report.get('status') == 'paused':
+        return {'status': 'skipped', 'stopped_reason': 'feed_paused'}
+    from run_market_panel import collect_panel
+    try:
+        panel = collect_panel(db, store, browser, config, run_id=store.last_run_id)
+    except Exception as exc:  # e.g. migration not applied yet: keep the feed result, report the class only
+        return {'status': 'failed', 'stopped_reason': type(exc).__name__}
+    try:
+        store.attach_panel_report(store.last_run_id, {k: v for k, v in panel.items() if k != 'models'})
+    except Exception as exc:
+        panel['attach_error'] = type(exc).__name__
+    return panel
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--credentials', type=Path, required=True)
     parser.add_argument('--backup-credentials', type=Path, required=True)
     parser.add_argument('--state-dir', type=Path, required=True)
     parser.add_argument('--verify-only', action='store_true')
+    # Off by default. Needs migration 20261206120000_market_panel.sql and OLX filters in the config.
+    parser.add_argument('--market-panel', action='store_true',
+                        help='Also read page 1 of each tracked model (config/tracked_models.json)')
+    parser.add_argument('--panel-config', type=Path, default=None)
     args = parser.parse_args(argv)
     os.environ['CAR_ANALYZER_COLLECTOR'] = 'supabase'
     os.environ['COLLECTOR_CREDENTIAL_FILE'] = str(args.credentials)
     # Errors are reduced to classes below; neither URLs nor SQL parameters are logged.
     logging.basicConfig(level=logging.WARNING)
-    result = {'started_at': stamp(), 'architecture': 'direct_supabase', 'verify_only': args.verify_only}
+    result = {'started_at': stamp(), 'architecture': 'direct_supabase', 'verify_only': args.verify_only,
+              'market_panel_enabled': args.market_panel}
     status = 1
     try:
         from database.db_manager import db_manager
@@ -98,10 +128,19 @@ def main(argv=None):
         from run_website_sync import utcnow, sync
         from scrapers.olx_website_collector import WebsiteBrowser
         from market_labels import refresh_labels
+        panel_config = None
+        search_pages, detail_checks, delay = 3, 20, 15
+        if args.market_panel:
+            from database.market_panel import DEFAULT_CONFIG, MarketPanelStore, load_config
+            panel_config = load_config(args.panel_config or DEFAULT_CONFIG)
+            search_pages = panel_config.budget.feed_search_pages
+            detail_checks = panel_config.budget.detail_checks
+            delay = panel_config.budget.delay_seconds
+            result['market_panel_budget'] = panel_config.budget.breakdown()
         backup_engine = private_engine(args.backup_credentials, 'car_analyzer_backup')
         result['connection'] = preflight(db_manager.engine, 'car_analyzer_collector')
         preflight(backup_engine, 'car_analyzer_backup')
-        store = PriorityWebsiteStore(db_manager.engine)
+        store = (MarketPanelStore if args.market_panel else PriorityWebsiteStore)(db_manager.engine)
         with pinned_collection(db_manager, store) as c:
             result['before'] = backup(backup_engine, args.state_dir, 'before')
             if args.verify_only:
@@ -111,17 +150,25 @@ def main(argv=None):
                 expire_interrupted(c)
                 budget = store.budget(utcnow())
                 paused = budget['pause_until'] and budget['pause_until'] > utcnow().isoformat() + 'Z'
-                exhausted = budget['search_used'] >= 3 and budget['detail_used'] >= 20
+                exhausted = budget['search_used'] >= search_pages and budget['detail_used'] >= detail_checks
                 # Log honest skipped attempts without launching a browser or spending budgets.
                 if paused or exhausted:
                     report = sync(db_manager, store, None, session_prefix='direct-')
+                    # A forced rerun after the feed already used its pages may still owe panel searches.
+                    if panel_config is not None and not paused and panel_owed(store, panel_config):
+                        with WebsiteBrowser() as browser:
+                            result['market_panel'] = run_panel(db_manager, store, browser, panel_config, report)
                 else:
                     with WebsiteBrowser() as browser:
-                        report = sync(db_manager, store, browser, search_pages=3, detail_checks=20,
-                                      delay=15, session_prefix='direct-')
+                        report = sync(db_manager, store, browser, search_pages=search_pages, detail_checks=detail_checks,
+                                      delay=delay, session_prefix='direct-')
+                        if panel_config is not None:
+                            result['market_panel'] = run_panel(db_manager, store, browser, panel_config, report)
                 result['collection'] = report
                 # 0 also for a run limited only by the page budget, or a duplicate trigger after a completed run
                 status = exit_code(report, store.completed_run_today(utcnow()))
+                if (result.get('market_panel') or {}).get('stopped_reason') == 'source_refusal':
+                    status = 1  # OLX refused the panel: 24 h pause is set; surface it like a feed refusal
                 with c.begin():
                     refresh_labels(c)
             result['after'] = backup(backup_engine, args.state_dir, 'after')

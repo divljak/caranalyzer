@@ -25,6 +25,11 @@ on:
         required: false
         default: false
         type: boolean
+      market_panel:
+        description: Also read page 1 of each tracked model (market panel; needs its migration applied). Off by default.
+        required: false
+        default: false
+        type: boolean
   schedule:
     # 09:40 UTC = 10:40 CET / 11:40 CEST, after the VPS trigger should have run.
     - cron: "40 9 * * *"
@@ -46,7 +51,8 @@ jobs:
     name: Collect from OLX into Supabase
     runs-on: ubuntu-24.04
     # Build ~3 min + collection ~8 min (3 search pages, 20 details, 15 s spacing) + backups.
-    timeout-minutes: 40
+    # With the opt-in market panel add up to ~20 min (35 page-1 searches, 15 s spacing).
+    timeout-minutes: 60
     steps:
       - name: Skip if today's daily collection already succeeded
         id: gate
@@ -104,11 +110,13 @@ jobs:
           BACKUP_DB_PASSWORD: ${{ secrets.BACKUP_DB_PASSWORD }}
           COLLECTOR_RUN_MODE: daily
           MODE: ${{ inputs.mode || 'collect' }}
+          MARKET_PANEL: ${{ inputs.market_panel || 'false' }}
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends age=1.1.1-1ubuntu0.24.04.3
           collect_flag=()
           [[ "${MODE}" == "verify" ]] || collect_flag=(--collect)
+          [[ "${MODE}" == "verify" || "${MARKET_PANEL}" != "true" ]] || collect_flag+=(--market-panel)
           python3 scripts/github_collector_verification.py \
             "${collect_flag[@]}" \
             --image "car-analyzer-collector:${GITHUB_SHA}" \

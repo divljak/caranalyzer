@@ -71,3 +71,32 @@ class LiveLockTests(unittest.TestCase):
             c.rollback()
         with self.engine.begin() as other:
             self.assertTrue(other.execute(text('select pg_try_advisory_xact_lock(731400220)')).scalar())
+
+
+class MarketPanelSwitchTests(unittest.TestCase):
+    def test_panel_is_off_by_default_and_skipped_after_a_feed_refusal(self):
+        from scripts.direct_collector import run_panel
+        store = Mock()
+        self.assertEqual({'status': 'skipped', 'stopped_reason': 'feed_paused'},
+                         run_panel(None, store, None, None, {'status': 'paused'}))
+        store.attach_panel_report.assert_not_called()
+
+    def test_panel_failure_never_changes_the_feed_result(self):
+        from scripts.direct_collector import run_panel
+        store = Mock(last_run_id=7)
+        with patch('run_market_panel.collect_panel', side_effect=RuntimeError('relation missing')):
+            self.assertEqual({'status': 'failed', 'stopped_reason': 'RuntimeError'},
+                             run_panel(None, store, None, None, {'status': 'completed'}))
+        with patch('run_market_panel.collect_panel', return_value={'status': 'completed', 'models': []}):
+            result = run_panel(None, store, None, None, {'status': 'completed'})
+        self.assertEqual('completed', result['status'])
+        store.attach_panel_report.assert_called_once_with(7, {'status': 'completed'})
+
+    def test_cli_flag_defaults_off(self):
+        import scripts.direct_collector as module
+        with patch.object(module, 'preflight', side_effect=RuntimeError('stop before any connection')), \
+             patch.object(module, 'private_engine'), patch.dict(os.environ), tempfile.TemporaryDirectory() as d:
+            with patch('builtins.print'):
+                module.main(['--credentials', 'x', '--backup-credentials', 'y', '--state-dir', d])
+            result = json.loads((Path(d) / 'latest-direct-attempt.json').read_text())
+        self.assertFalse(result['market_panel_enabled'])

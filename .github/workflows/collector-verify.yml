@@ -13,6 +13,9 @@ on:
       - scrapers/**
       - tests/**
       - run_website_sync.py
+      - run_market_panel.py
+      - market_metrics.py
+      - config/**
       - market_labels.py
       - dealer_api.py
       - telegram_bot.py
@@ -65,6 +68,7 @@ jobs:
           -m unittest tests.test_direct_collector tests.test_telegram_bot
           tests.test_website_sync tests.test_disappearances
           tests.test_website_navigation tests.test_pik_layout
+          tests.test_market_panel tests.test_vehicle_specs tests.test_market_metrics
 
       - name: Check the parser against PIK markup in the image's Chromium (loopback only)
         run: >-
