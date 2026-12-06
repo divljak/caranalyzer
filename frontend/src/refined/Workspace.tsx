@@ -16,6 +16,7 @@ import {
   Database,
   Eye,
   LayoutGrid,
+  List,
   Menu,
   Search,
   X,
@@ -35,6 +36,7 @@ import ModelAnalysis from "./ModelAnalysis";
 import Compare from "./Compare";
 import Following from "./Following";
 import FastSelling from "./FastSelling";
+import BrandOverview from "./BrandOverview";
 import { panel } from "./panel";
 // Charts (recharts) load only when "Provjeri model" is opened.
 const ModelCheck = lazy(() => import("./ModelCheck"));
@@ -137,7 +139,9 @@ export default function Workspace() {
         ? "fast"
         : location.pathname.startsWith("/provjeri")
           ? "check"
-          : location.pathname === "/compare"
+          : location.pathname === "/pregled"
+            ? "overview"
+            : location.pathname === "/compare"
         ? "compare"
         : location.pathname === "/following"
           ? "following"
@@ -159,15 +163,19 @@ export default function Workspace() {
     const allNav = [
       ["/brzo", "Šta se brzo prodaje", Zap, "fast"],
       ["/provjeri", "Provjeri model", Search, "check"],
+      ["/pregled", "Pregled marki", List, "overview"],
       ["/market", "Market", LayoutGrid, "market"],
       ["/models/Škoda/Karoq", "Model analysis", ChartLine, "analysis"],
       ["/compare", "Compare", Columns3, "compare"],
       ["/following", "Following", Eye, "following"],
     ] as const;
     const nav = dashboardOnly
-      ? allNav.filter(([, , , id]) => id === "fast" || id === "check")
+      ? allNav.filter(
+          ([, , , id]) => id === "fast" || id === "check" || id === "overview",
+        )
       : allNav;
-    const panelPage = page === "fast" || page === "check";
+    const panelPage =
+      page === "fast" || page === "check" || page === "overview";
     return (
       <Context.Provider
         value={{
@@ -224,7 +232,18 @@ export default function Workspace() {
                 </NavLink>
               ))}
             </nav>
-            {panelPage ? (
+            {page === "overview" ? (
+              <div className="saved-note" lang="bs">
+                <h2>Pregled marki</h2>
+                <p>
+                  Jednom sedmično: broj aktivnih oglasa za svaku marku u
+                  kategoriji Automobili.
+                </p>
+                <p className="muted">
+                  Broj oglasa ne govori koliko se brzo prodaju.
+                </p>
+              </div>
+            ) : panelPage ? (
               <div className="saved-note" lang="bs">
                 <h2>Praćenje modela</h2>
                 <p>
@@ -283,6 +302,7 @@ export default function Workspace() {
                 element={<Navigate to={href("/brzo")} replace />}
               />
               <Route path="/brzo" element={<FastSelling />} />
+              <Route path="/pregled" element={<BrandOverview />} />
               {["/provjeri", "/provjeri/:modelKey"].map((path) => (
                 <Route
                   key={path}

@@ -134,7 +134,39 @@ export type Lookup = {
   panel_installed: boolean;
 };
 
+export type BrandItem = {
+  brand_id: number;
+  name: string;
+  total: number;
+  observed_on: string;
+  previous_total: number | null;
+  previous_on: string | null;
+  change: number | null;
+  change_pct: number | null;
+  models: { key: string; label: string }[];
+};
+export type BrandOverview = {
+  installed: boolean;
+  observed_on: string | null;
+  previous_on: string | null;
+  brands: BrandItem[];
+  summary: {
+    brands: number;
+    total_ads: number;
+    comparable: {
+      brands: number;
+      now: number;
+      previous: number;
+      change: number;
+      change_pct: number | null;
+    } | null;
+  };
+  caveat: string;
+  empty_state: string;
+};
+
 export const panel = {
+  brands: () => api<BrandOverview>("panel/brands"),
   overview: (level: Level) => api<Overview>(`panel/overview?level=${level}`),
   models: () =>
     api<{ models: PanelModel[]; access: "full" | "dashboard" }>("panel/models"),
@@ -165,6 +197,12 @@ export const pct = (v: number | null | undefined) =>
   v == null ? "—" : `${Math.round(v * 100)} %`;
 export const signedPct = (v: number | null | undefined) =>
   v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(Math.round(v * 100))} %`;
+export const signedInt = (v: number | null | undefined) =>
+  v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${nf.format(Math.abs(v))}`;
+export const signedPct1 = (v: number | null | undefined) =>
+  v == null
+    ? "—"
+    : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${new Intl.NumberFormat("bs-BA", { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(Math.abs(v))} %`;
 export const days = (v: number | null | undefined) =>
   v == null ? "—" : `${nf.format(Math.round(v))} ${Math.round(v) === 1 ? "dan" : "dana"}`;
 export const dateBs = (v: string | null | undefined) =>
