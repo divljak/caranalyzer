@@ -26,9 +26,9 @@ on:
         default: false
         type: boolean
       market_panel:
-        description: Also read page 1 of each tracked model (market panel; needs its migration applied). Off by default.
+        description: Also read page 1 of each tracked model (market panel). On by default; untick for a feed-only run.
         required: false
-        default: false
+        default: true
         type: boolean
   schedule:
     # 09:40 UTC = 10:40 CET / 11:40 CEST, after the VPS trigger should have run.
@@ -51,8 +51,10 @@ jobs:
     name: Collect from OLX into Supabase
     runs-on: ubuntu-24.04
     # Build ~3 min + collection ~8 min (3 search pages, 20 details, 15 s spacing) + backups.
-    # With the opt-in market panel add up to ~20 min (35 page-1 searches, 15 s spacing).
-    timeout-minutes: 60
+    # The market panel (35 page-1 searches, 15 s spacing + page load) measured ~2 min per model on
+    # 6 Dec 2026, i.e. ~70 min alone, so a combined run needs ~90 min. A 60 min limit cancelled that run.
+    # Keep scripts/collector_health.py ACTIONS_UNFINISHED above this value.
+    timeout-minutes: 100
     steps:
       - name: Skip if today's daily collection already succeeded
         id: gate
@@ -110,7 +112,9 @@ jobs:
           BACKUP_DB_PASSWORD: ${{ secrets.BACKUP_DB_PASSWORD }}
           COLLECTOR_RUN_MODE: daily
           MODE: ${{ inputs.mode || 'collect' }}
-          MARKET_PANEL: ${{ inputs.market_panel || 'false' }}
+          # `schedule` has no inputs (defaults do not apply), so the fallback cron enables the panel
+          # explicitly. A manual or VPS dispatch uses the input (default true); verify never visits OLX.
+          MARKET_PANEL: ${{ github.event_name == 'schedule' && 'true' || inputs.market_panel }}
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends age=1.1.1-1ubuntu0.24.04.3

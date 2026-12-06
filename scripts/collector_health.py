@@ -21,7 +21,7 @@ UTC = timezone.utc
 SCHEDULES = ('actions', 'vps-timer')
 ACTIONS_DUE = (9, 40)  # the fallback cron; a run must have started that UTC day
 ACTIONS_GRACE = timedelta(minutes=75)  # GitHub may start scheduled runs late
-ACTIONS_UNFINISHED = timedelta(minutes=60)
+ACTIONS_UNFINISHED = timedelta(minutes=105)  # above daily-collect.yml timeout-minutes (100)
 RANK = {'ok': 0, 'warning': 1, 'critical': 2}
 CANONICAL_CODES = {'collection_partial', 'collection_failed', 'run_unfinished', 'clean_stale',
                    'observations_stale', 'website_paused', 'details_paused', 'detail_failures',

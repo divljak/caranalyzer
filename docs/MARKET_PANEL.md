@@ -41,7 +41,7 @@ in `config/tracked_models.json` that has an OLX filter:
   already in force means no visit. Three read failures in a row stop the panel for the day.
 - The model order rotates daily, so a stop never skips the same models every day.
 
-Extra run time: ~35 x (15 s + page load) ~ 15-20 min. `daily-collect.yml` timeout is now 60 min.
+Extra run time: measured ~2 min per model (15 s spacing + page load), ~70 min for 35 models. `daily-collect.yml` timeout is 100 min.
 
 ## Metrics (`market_metrics.py`)
 
@@ -89,8 +89,8 @@ nakon ~3–4 sedmice praćenja." until a group passes the confidence gate.
    lists what is missing. Models without a filter are skipped and cost no request.
 3. Try one run: Actions -> Daily collection -> Run workflow with `market_panel` ticked (add `force` if
    today's run already succeeded).
-4. To make it daily, change the input's default to `true` in `daily-collect.yml` (one line), or have the
-   VPS dispatch pass `market_panel=true`.
+4. Daily: `market_panel` now defaults to `true` (so the VPS dispatch gets it) and the schedule fallback sets it
+   explicitly; untick it for a feed-only run. Verify mode never visits OLX.
 
 Without step 1 the flag fails safe: the panel reports `failed` and the feed result, exit code and backups
 are unchanged.

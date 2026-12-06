@@ -231,7 +231,7 @@ class ActionsScheduleTests(unittest.TestCase):
         early = actions_sample(started=NOW.replace(hour=5, minute=2))  # VPS trigger ran early that day
         assert status(early, now=NOW.replace(hour=11))['issues'] == {}
 
-    def test_actions_runs_get_an_hour_before_counting_as_unfinished(self):
+    def test_actions_runs_get_105_minutes_before_counting_as_unfinished(self):
         value = actions_sample(status='running', finished_at=None, started=NOW.replace(hour=9, minute=41))
-        assert 'run_unfinished' not in status(value, now=NOW.replace(hour=10, minute=30))['issues']
-        assert 'run_unfinished' in status(value, now=NOW.replace(hour=10, minute=45))['issues']
+        assert 'run_unfinished' not in status(value, now=NOW.replace(hour=11, minute=15))['issues']
+        assert 'run_unfinished' in status(value, now=NOW.replace(hour=11, minute=30))['issues']

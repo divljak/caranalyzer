@@ -216,3 +216,23 @@ class GitHubCollectorVerificationTests(unittest.TestCase):
             self.assertIn(str(recipient), seen["command"])
             self.assertIn(str(snapshot), seen["command"])
             self.assertFalse(seen["check"])
+
+class DailyWorkflowPanelTests(unittest.TestCase):
+    """The daily workflow turns the market panel on for the VPS dispatch and the schedule fallback."""
+
+    text = (Path(__file__).resolve().parent.parent / ".github/workflows/daily-collect.yml").read_text()
+
+    def test_panel_defaults_on_and_schedule_sets_it(self):
+        block = self.text.split("      market_panel:", 1)[1].split("  schedule:", 1)[0]
+        self.assertIn("default: true", block)
+        self.assertIn("MARKET_PANEL: ${{ github.event_name == 'schedule' && 'true' || inputs.market_panel }}", self.text)
+
+    def test_verify_mode_never_adds_the_panel_flag(self):
+        self.assertIn('[[ "${MODE}" == "verify" || "${MARKET_PANEL}" != "true" ]] || collect_flag+=(--market-panel)', self.text)
+
+    def test_timeout_covers_feed_plus_panel_and_health_limit_exceeds_it(self):
+        from scripts.collector_health import ACTIONS_UNFINISHED
+        minutes = int(self.text.split("timeout-minutes:", 1)[1].split()[0])
+        self.assertGreaterEqual(minutes, 90)
+        self.assertGreater(ACTIONS_UNFINISHED.total_seconds() / 60, minutes)
+
