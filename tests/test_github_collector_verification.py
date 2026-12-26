@@ -238,6 +238,13 @@ class DailyWorkflowPanelTests(unittest.TestCase):
         self.assertGreater(ACTIONS_UNFINISHED.total_seconds() / 60, minutes)
 
 
+    def test_a_failing_collector_fails_the_job_and_only_successful_runs_close_the_day(self):
+        # A failed panel makes the collector exit 1; nothing may swallow that or count the run as done.
+        self.assertNotIn('continue-on-error', self.text)
+        self.assertIn('--status success', self.text)
+        self.assertIn("if: failure() && inputs.mode != 'verify'", self.text)
+
+
 class BrandStockWrapperTests(unittest.TestCase):
     ENV = {'GITHUB_ACTIONS': 'true', 'COLLECTOR_DB_PASSWORD': 'x', 'BACKUP_DB_PASSWORD': 'y',
            'GITHUB_EVENT_NAME': 'schedule', 'COLLECTOR_RUN_MODE': 'brand-stock',

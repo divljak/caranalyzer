@@ -15,6 +15,7 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
 
+from config.settings import plausible_mileage
 from scrapers.olx_live_collector import OLXLiveCollector
 
 PARSER_VERSION = 'website-v1'
@@ -253,7 +254,7 @@ def parse_search(page, requested_page, query):
                 'price': price, 'price_status': price_status,
                 # Search attributes are explicit card labels; make/model stay title inference until a direct check.
                 'year': next((numeric(t) for t in tags if re.fullmatch(r'(19|20)\d{2}', t)), None),
-                'mileage': next((numeric(t, 'km') for t in tags if t.casefold().endswith('km')), None),
+                'mileage': plausible_mileage(next((numeric(t, 'km') for t in tags if t.casefold().endswith('km')), None)),
                 'fuel_type': next((fuel(t) for t in tags if fuel(t)), None),
                 # None = the card does not say; an unknown never overwrites a stored seller type.
                 'seller_type': {True: 'dealer', False: 'individual'}.get(card.get('dealer')),
@@ -329,7 +330,7 @@ def parse_detail(page, expected_id):
         'title': page['main_title'], 'description': page['main_title'],
         'make': attrs.get('Proizvođač'), 'model': attrs.get('Model'),
         'price': price, 'price_status': price_status, 'year': numeric(attrs.get('Godište')),
-        'mileage': numeric(attrs.get('Kilometraža'), 'km'), 'fuel_type': fuel(attrs.get('Gorivo')),
+        'mileage': plausible_mileage(numeric(attrs.get('Kilometraža'), 'km')), 'fuel_type': fuel(attrs.get('Gorivo')),
         'transmission': transmission(attrs.get('Transmisija')), 'collection_method': 'olx_website',
         'source_query': f'https://olx.ba/artikal/{expected_id}', 'source_page': None, 'source_per_page': None}
     try:

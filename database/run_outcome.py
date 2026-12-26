@@ -11,6 +11,8 @@ import json
 
 BUDGET_LIMITED_REASONS = frozenset({"discovery_budget_incomplete"})
 HEALTHY = frozenset({"ok", "budget_limited"})
+# Market panel: this many single failed models in one run are tolerated (the run stays green).
+PANEL_TOLERATED_MODEL_FAILURES = 3
 
 
 def stopped_reason(report):
@@ -31,6 +33,46 @@ def _count(value):
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def panel_report(run):
+    """The market panel summary stored in a run's report; None when the run had no panel."""
+    report = (run or {}).get("report")
+    if isinstance(report, str):
+        if not report.lstrip().startswith("{"):
+            return None
+        try:
+            report = json.loads(report)
+        except ValueError:
+            return None
+    panel = report.get("market_panel") if isinstance(report, dict) else None
+    return panel if isinstance(panel, dict) else None
+
+
+def panel_problem(panel):
+    """Why a market panel run counts as failed, or None when it is healthy (or there was none).
+
+    Failed: it did not finish, raised, was paused or refused, stopped after failures in a row, read no
+    model while some failed, or more than PANEL_TOLERATED_MODEL_FAILURES models failed. Not failed:
+    skipped ads, up to that many failed models, a planned budget stop, or a feed that was already paused
+    (the feed result reports that itself).
+    """
+    if not panel:
+        return None
+    status = str(panel.get("status") or "").lower()
+    reason = panel.get("stopped_reason")
+    if status == "running":
+        return "unfinished"
+    if status == "skipped" and reason == "feed_paused":
+        return None
+    if status in {"failed", "paused"} or reason == "consecutive_failures":
+        return str(reason or status)
+    failed = {f.get("model_key") for f in panel.get("failures") or [] if isinstance(f, dict)}
+    if failed and not _count(panel.get("observed")):
+        return "no_model_read"
+    if len(failed) > PANEL_TOLERATED_MODEL_FAILURES:
+        return "too_many_model_failures"
+    return None
 
 
 def classify(run):

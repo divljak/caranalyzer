@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 
 import requests
 
-from config.settings import USER_AGENTS, VALIDATION
+from config.settings import USER_AGENTS, VALIDATION, plausible_mileage
 from scrapers.olx_live_collector import OLXLiveCollector
 
 logger = logging.getLogger(__name__)
@@ -121,7 +121,10 @@ class OLXAPICollector:
         year = OLXAPICollector._as_int(attributes.get('godište'))
         if year is None:
             year = OLXLiveCollector._extract_year([], title)
-        mileage = OLXAPICollector._as_int(attributes.get('kilometraža'))
+        raw_km = attributes.get('kilometraža')
+        # _as_int keeps digits only, which would turn a negative reading into a positive one.
+        mileage = (None if str(raw_km).strip().startswith('-')
+                   else plausible_mileage(OLXAPICollector._as_int(raw_km)))
         fuel_type = OLXAPICollector._normalize_fuel(attributes.get('gorivo'))
         if fuel_type is None:
             fuel_type = OLXLiveCollector._extract_fuel([], title)

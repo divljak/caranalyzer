@@ -21,7 +21,7 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
-from config.settings import SCRAPING, USER_AGENTS
+from config.settings import SCRAPING, USER_AGENTS, plausible_mileage
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +167,7 @@ class OLXLiveCollector:
         for value in tags:
             match = MILEAGE_RE.match(value)
             if match:
-                return int(re.sub(r'\D', '', match.group(1)))
+                return plausible_mileage(re.sub(r'\D', '', match.group(1)))
         return None
 
     @staticmethod

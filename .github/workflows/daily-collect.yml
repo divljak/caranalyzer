@@ -154,6 +154,11 @@ jobs:
                             and c.get("stopped_reason") == "discovery_budget_incomplete")
           print(f"| outcome | {'budget_limited (healthy: daily page budget used, no errors)' if budget_limited else c.get('status')} |")
           print(f"| exit_code | {d.get('exit_code')} |\n| failure_class | {d.get('failure_class')} |")
+          m = d.get("market_panel")
+          if m:
+              print(f"| market_panel | {m.get('status')} ({m.get('stopped_reason')}) |")
+              print(f"| panel models read / failed | {m.get('observed')} / {len(m.get('failures') or [])} |")
+              print(f"| panel ads skipped | {len(m.get('skipped_listings') or [])} |")
           for f in c.get("failures") or []:
               keep = {k: f.get(k) for k in ("phase", "page", "attempt", "exception", "navigation_ms", "dom_ms",
                                             "document_status", "ready_state", "title", "final_url", "parser_reason",

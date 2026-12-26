@@ -1,10 +1,11 @@
 """Fail-closed connections, overlap/lost-lock handling, honest errors and backups."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
@@ -87,10 +88,58 @@ class MarketPanelSwitchTests(unittest.TestCase):
         with patch('run_market_panel.collect_panel', side_effect=RuntimeError('relation missing')):
             self.assertEqual({'status': 'failed', 'stopped_reason': 'RuntimeError'},
                              run_panel(None, store, None, None, {'status': 'completed'}))
+        # 'running' is stored before the panel starts, the outcome after it, also when it raised.
+        self.assertEqual([(7, {'status': 'running'}), (7, {'status': 'failed', 'stopped_reason': 'RuntimeError'})],
+                         [c.args for c in store.attach_panel_report.call_args_list])
+        store.attach_panel_report.reset_mock()
         with patch('run_market_panel.collect_panel', return_value={'status': 'completed', 'models': []}):
             result = run_panel(None, store, None, None, {'status': 'completed'})
         self.assertEqual('completed', result['status'])
-        store.attach_panel_report.assert_called_once_with(7, {'status': 'completed'})
+        self.assertEqual((7, {'status': 'completed'}), store.attach_panel_report.call_args.args)
+
+    def run_main(self, panel):
+        """main() with a healthy feed and the given panel outcome; no database, browser or network."""
+        import database.db_manager
+        import database.market_panel
+        import market_labels
+        import run_website_sync
+        import scrapers.olx_website_collector
+        import scripts.direct_collector as module
+        store = MagicMock(last_run_id=7)
+        store.budget.return_value = {'pause_until': None, 'search_used': 0, 'detail_used': 0}
+        store.completed_run_today.return_value = True
+
+        @contextmanager
+        def pinned(db, s):
+            yield MagicMock()
+        feed = {'status': 'completed', 'errors': 0}
+        with patch.object(module, 'preflight', return_value={}), patch.object(module, 'private_engine'), \
+             patch.object(module, 'backup', return_value={}), patch.object(module, 'pinned_collection', pinned), \
+             patch.object(database.db_manager, 'db_manager', MagicMock()), \
+             patch.object(database.market_panel, 'MarketPanelStore', return_value=store), \
+             patch.object(run_website_sync, 'sync', return_value=feed), \
+             patch.object(scrapers.olx_website_collector, 'WebsiteBrowser', MagicMock()), \
+             patch.object(market_labels, 'refresh_labels'), \
+             patch('run_market_panel.collect_panel', return_value=panel), \
+             patch.dict(os.environ), tempfile.TemporaryDirectory() as d:
+            with patch('builtins.print'):
+                status = module.main(['--credentials', 'x', '--backup-credentials', 'y', '--state-dir', d,
+                                      '--market-panel'])
+            result = json.loads((Path(d) / 'latest-direct-attempt.json').read_text())
+        self.assertEqual(status, result['exit_code'])
+        self.assertNotIn('failure_class', result)
+        return status
+
+    def test_exit_status_follows_the_panel(self):
+        healthy = {'status': 'completed', 'observed': 35, 'failures': [], 'models': [],
+                   'skipped_listings': [{'model_key': 'vw-golf', 'listing_id': '1', 'reason': 'DataError'}]}
+        self.assertEqual(0, self.run_main(healthy))
+        for panel in ({'status': 'failed', 'stopped_reason': 'OperationalError'},
+                      {'status': 'partial', 'stopped_reason': 'consecutive_failures', 'observed': 5},
+                      {'status': 'paused', 'stopped_reason': 'source_refusal'},
+                      {'status': 'partial', 'observed': 31,
+                       'failures': [{'model_key': str(i)} for i in range(4)]}):
+            self.assertEqual(1, self.run_main(dict(panel)), panel)
 
     def test_cli_flag_defaults_off(self):
         import scripts.direct_collector as module
