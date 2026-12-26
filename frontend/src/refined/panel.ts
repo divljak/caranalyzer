@@ -193,7 +193,16 @@ export const panel = {
 export const EMPTY_STATE =
   "Podaci se skupljaju — prvi pouzdan poredak nakon ~3–4 sedmice praćenja.";
 
-const nf = new Intl.NumberFormat("bs-BA", { maximumFractionDigits: 0 });
+// Browsers differ in which Bosnian locale data they ship (some fall back to en-US
+// or to a bare "M12 14"-style pattern). List the Bosnian tags first, then the
+// Croatian ones, which share the same number and date conventions.
+export const BS_LOCALES = ["bs-BA", "bs", "hr-BA", "hr-HR"] as const;
+
+const nf = new Intl.NumberFormat(BS_LOCALES, { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat(BS_LOCALES, {
+  maximumFractionDigits: 1,
+  minimumFractionDigits: 1,
+});
 export const n0 = (v: number | null | undefined) =>
   v == null ? "—" : nf.format(v);
 export const km = (v: number | null | undefined) =>
@@ -209,13 +218,13 @@ export const signedInt = (v: number | null | undefined) =>
 export const signedPct1 = (v: number | null | undefined) =>
   v == null
     ? "—"
-    : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${new Intl.NumberFormat("bs-BA", { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(Math.abs(v))} %`;
+    : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${nf1.format(Math.abs(v))} %`;
 export const days = (v: number | null | undefined) =>
   v == null ? "—" : `${nf.format(Math.round(v))} ${Math.round(v) === 1 ? "dan" : "dana"}`;
 export const dateBs = (v: string | null | undefined) =>
   v
     ? new Date(v.length === 10 ? `${v}T12:00:00Z` : v).toLocaleDateString(
-        "bs-BA",
+        BS_LOCALES,
         { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Sarajevo" },
       )
     : "—";
