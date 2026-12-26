@@ -6,7 +6,8 @@ import contextlib
 import io
 from datetime import datetime
 from pathlib import Path
-from database.run_outcome import classify, exit_code, is_budget_noop, stopped_reason
+from database.run_outcome import (classify, exit_code, is_budget_noop, panel_problem, panel_report,
+                                  stopped_reason)
 from database.website_tracking import WebsiteRun
 
 
@@ -36,6 +37,39 @@ class RunOutcomeTests(unittest.TestCase):
         self.assertEqual("partial", classify(row))
         self.assertIsNone(stopped_reason("not json"))
         self.assertEqual("partial", classify({"status": "partial", "errors": 0, "report": "{broken"}))
+
+
+class PanelProblemTests(unittest.TestCase):
+    def failures(self, count):
+        return [{'model_key': f'm-{i}', 'reason': 'dom_timeout'} for i in range(count)]
+
+    def test_healthy_panels(self):
+        for panel in (None, {},
+                      {'status': 'completed', 'observed': 35, 'skipped_listings': [{'listing_id': '1'}]},
+                      {'status': 'partial', 'observed': 32, 'failures': self.failures(3)},
+                      {'status': 'completed', 'observed': 30, 'stopped_reason': 'daily_cap'},
+                      {'status': 'completed', 'observed': 0, 'stopped_reason': None},
+                      {'status': 'budget_exhausted', 'observed': 0, 'stopped_reason': 'panel_budget'},
+                      {'status': 'skipped', 'stopped_reason': 'feed_paused'}):
+            self.assertIsNone(panel_problem(panel), panel)
+
+    def test_failed_or_cut_short_panels(self):
+        for expected, panel in (
+                ('unfinished', {'status': 'running'}),
+                ('RuntimeError', {'status': 'failed', 'stopped_reason': 'RuntimeError'}),
+                ('consecutive_failures', {'status': 'partial', 'stopped_reason': 'consecutive_failures'}),
+                ('source_refusal', {'status': 'paused', 'stopped_reason': 'source_refusal'}),
+                ('persistent_pause', {'status': 'paused', 'stopped_reason': 'persistent_pause'}),
+                ('no_model_read', {'status': 'partial', 'observed': 0, 'failures': self.failures(1)}),
+                ('too_many_model_failures', {'status': 'partial', 'observed': 31, 'failures': self.failures(4)})):
+            self.assertEqual(expected, panel_problem(panel), panel)
+
+    def test_panel_is_read_from_the_stored_run_report(self):
+        run = {'report': json.dumps({'market_panel': {'status': 'running'}})}
+        self.assertEqual({'status': 'running'}, panel_report(run))
+        for run in (None, {}, {'report': None}, {'report': 'source_refusal'}, {'report': '{broken'},
+                    {'report': '{"stopped_reason": null}'}):
+            self.assertIsNone(panel_report(run), run)
 
 
 class BudgetExhaustedNoopTests(unittest.TestCase):

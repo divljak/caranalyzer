@@ -41,6 +41,20 @@ VALIDATION = {
     'max_mileage': 500000   # Maximum realistic mileage in km
 }
 
+
+def plausible_mileage(value):
+    """Kilometres read from OLX, or None (unknown) when impossible.
+
+    Negative values, values above VALIDATION['max_mileage'] (90000000, or km and year run together as
+    3771232006) and non-numbers are not a reading. The collectors apply this before writing, so such
+    values never reach car_listings.mileage (a Postgres int32).
+    """
+    try:
+        km = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return km if 0 <= km <= VALIDATION['max_mileage'] else None
+
 # Logging settings
 LOGGING = {
     'level': 'INFO',

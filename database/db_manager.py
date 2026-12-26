@@ -6,6 +6,7 @@ import sys
 import os
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func, and_, or_
+from sqlalchemy.exc import DataError, IntegrityError
 from datetime import datetime, date, timedelta
 from typing import List, Optional, Dict, Any
 import logging
@@ -14,11 +15,21 @@ import logging
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.models import CarListing, ListingSnapshot, ScrapingLog, create_engine_and_session
-from config.settings import VALIDATION
+from config.settings import VALIDATION, plausible_mileage
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# The database rejected one row's own values (out of range, too long, constraint). The session is
+# rolled back, so a caller may skip that ad and keep writing. Connection and schema errors are not here.
+BAD_ROW_ERRORS = (DataError, IntegrityError)
+
+
+def db_error_reason(exc):
+    """Error class and SQLSTATE only: never the SQL, its parameters or the server message."""
+    code = getattr(getattr(exc, 'orig', None), 'pgcode', None)
+    return f'{type(exc).__name__} sqlstate={code}' if code else type(exc).__name__
 
 class DatabaseManager:
     """Manages all database operations for the OLX car scraper"""
@@ -32,6 +43,9 @@ class DatabaseManager:
     
     def add_or_update_listing(self, listing_data: Dict[str, Any]) -> bool:
         """Add a new listing or update existing one"""
+        if listing_data.get('mileage') is not None and plausible_mileage(listing_data['mileage']) is None:
+            # Unknown, not None-as-a-value: an impossible reading never replaces a stored one.
+            listing_data = {key: value for key, value in listing_data.items() if key != 'mileage'}
         session = self.get_session()
         try:
             existing_listing = session.query(CarListing).filter(
@@ -69,6 +83,8 @@ class DatabaseManager:
         collection records a snapshot, including when the asking price did not change.
         """
         observed_at = observed_at or datetime.utcnow()
+        # Last guard before the write, whichever parser produced the value.
+        listing_data = {**listing_data, 'mileage': plausible_mileage(listing_data.get('mileage'))}
         session = self.get_session()
         try:
             listing_id = str(listing_data['listing_id'])
@@ -139,12 +155,14 @@ class DatabaseManager:
             ))
             session.commit()
             return is_new
-        except Exception:
+        except Exception as exc:
             session.rollback()
+            failed_id = listing_data.get('listing_id', 'unknown')
             if os.getenv('CAR_ANALYZER_COLLECTOR') == 'supabase':
-                logger.error('Unable to store verified OLX listing; database write failed')
+                logger.error('Unable to store verified OLX listing %s; database write failed (%s)',
+                             failed_id, db_error_reason(exc))
             else:
-                logger.exception('Unable to store verified OLX listing')
+                logger.exception('Unable to store verified OLX listing %s', failed_id)
             raise
         finally:
             session.close()

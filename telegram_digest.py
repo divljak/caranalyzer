@@ -15,7 +15,7 @@ import logging
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from database.run_outcome import classify
+from database.run_outcome import classify, panel_problem, panel_report
 from telegram_i18n import plural_bs, t
 from telegram_bot import (
     Html,
@@ -465,17 +465,23 @@ def assess(evidence):
     run = evidence.get("run")
     outcome = classify(run)
     partial = outcome not in {"ok", "budget_limited"}
-    return {"trends_stale": stale, "partial": partial, "empty": not run, "outcome": outcome}
+    problem = panel_problem(panel_report(run))
+    panel = None
+    if problem:
+        panel = "Tržišni panel nije završen" if problem == "unfinished" else "Tržišni panel nije uspio"
+    return {"trends_stale": stale, "partial": partial, "empty": not run, "outcome": outcome, "panel": panel}
 
 
 def _status_line(run, flags):
-    """One line: ✅ when the latest run is clean, ⚠️ only when something is wrong."""
+    """One line: ✅ when the latest run (feed and market panel) is clean, ⚠️ only when something is wrong."""
     if not run:
         return "⚠️ Nema završenog prolaza kolektora"
     new = int(run.get("new_listings") or 0)
     errors = int(run.get("errors") or 0)
     counts = (f"{new} {plural_bs(new, 'novi oglas', 'nova oglasa', 'novih oglasa')} · "
               f"{errors} {plural_bs(errors, 'greška', 'greške', 'grešaka')}")
+    if not flags["partial"] and flags.get("panel"):
+        return f"⚠️ {flags['panel']} · {counts}"
     if flags.get("outcome") == "budget_limited":
         return f"✅ Sve radi · {counts} · dnevni budžet stranica iskorišten"
     if not flags["partial"]:
@@ -542,6 +548,8 @@ def render_digest(evidence, tz=SARAJEVO):
     warning = _anomaly_line(run, status)
     if warning:
         parts.append(_row(esc(warning)))
+    if flags["partial"] and flags["panel"]:  # the status line is about the feed: the panel gets its own
+        parts.append(_row(esc(f"⚠️ {flags['panel']}")))
 
     cuts = list(evidence.get("notable_cuts") or [])
     if cuts:

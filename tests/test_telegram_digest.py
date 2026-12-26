@@ -241,6 +241,43 @@ class DigestRendererTests(unittest.TestCase):
                          text.split("\n")[1])
         self.assertNotIn("⚠️", text)
 
+    def panel_run(self, panel, **overrides):
+        run = dict(evidence()["run"], status="completed", errors=0,
+                   report=json.dumps({"market_panel": panel}))
+        run.update(overrides)
+        return render_digest(evidence(run=run, clean_at=utc("2026-11-04T17:31:22")), SARAJEVO)
+
+    def test_healthy_feed_with_a_failed_panel_is_not_reported_as_all_good(self):
+        counts = "47 novih oglasa · 0 grešaka"
+        for panel, line in (
+                ({"status": "failed", "stopped_reason": "OperationalError"}, "Tržišni panel nije uspio"),
+                ({"status": "partial", "stopped_reason": "consecutive_failures", "observed": 4},
+                 "Tržišni panel nije uspio"),
+                ({"status": "running"}, "Tržišni panel nije završen")):
+            text = self.panel_run(panel)
+            self.assertEqual(f"⚠️ {line} · {counts}", text.split("\n")[1])
+            self.assertNotIn("Sve radi", text)
+
+    def test_budget_limited_feed_with_a_failed_panel_warns_too(self):
+        text = self.panel_run(None)
+        self.assertIn("✅ Sve radi", text)
+        run = dict(evidence()["run"], status="partial", errors=0, report=json.dumps(
+            {"stopped_reason": "discovery_budget_incomplete", "market_panel": {"status": "failed"}}))
+        text = render_digest(evidence(run=run, clean_at=utc("2026-11-04T17:31:22")), SARAJEVO)
+        self.assertNotIn("Sve radi", text)
+        self.assertIn("⚠️ Tržišni panel nije uspio", text)
+
+    def test_a_feed_warning_keeps_its_line_and_the_panel_gets_its_own(self):
+        text = self.panel_run({"status": "failed"}, status="partial", errors=2)
+        lines = text.split("\n")
+        self.assertTrue(lines[1].startswith("⚠️ Djelimičan prolaz kolektora"))
+        self.assertEqual("⚠️ Tržišni panel nije uspio", lines[2])
+
+    def test_a_healthy_panel_with_skipped_ads_stays_green(self):
+        text = self.panel_run({"status": "completed", "observed": 35, "skipped_listings": [{"listing_id": "1"}]})
+        self.assertEqual("✅ Sve radi · 47 novih oglasa · 0 grešaka", text.split("\n")[1])
+        self.assertNotIn("⚠️", text)
+
     def test_missing_standouts_and_hot_are_omitted(self):
         text = render_digest(evidence(first_seen=[], hot=None), SARAJEVO)
         self.assertNotIn("🆕", text)

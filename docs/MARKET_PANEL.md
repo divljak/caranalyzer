@@ -38,7 +38,19 @@ in `config/tracked_models.json` that has an OLX filter:
 - Panel searches have their own counter (`market_panel_budget`) and the cap counts feed + details + panel.
 - Code ceilings, whatever the config says: panel <= 40, cap <= 60, delay >= 15 s, feed <= 3, details <= 20.
 - WebsiteBlocked (403/429/challenge): 24 h pause for all website checks, the run stops at once. A pause
-  already in force means no visit. Three read failures in a row stop the panel for the day.
+  already in force means no visit. Three failed models in a row stop the run.
+- An ad the database rejects (out of range, too long, constraint) is logged and skipped. Its model and the
+  rest of the run continue; a page where most ads are rejected counts as a failed model.
+- A same-day rerun (the schedule fallback) visits only models not yet read that day, within the same caps.
+- Mileage that is negative or above 500,000 km is stored as unknown.
+
+### When the panel fails the run
+
+The collector exits 1 (red job, Telegram alert, the fallback does not count the day as done) when the panel
+did not finish, raised, was paused or refused, stopped after three failed models in a row, read no model
+while some failed, or had more than 3 failed models. Skipped ads, up to 3 failed models and a planned budget
+stop (`panel_budget`, `daily_cap`) do not fail it. The morning digest then shows a warning instead of
+"Sve radi". The rule is `panel_problem` in `database/run_outcome.py`.
 - The model order rotates daily, so a stop never skips the same models every day.
 
 Extra run time: measured ~2 min per model (15 s spacing + page load), ~70 min for 35 models. `daily-collect.yml` timeout is 100 min.
@@ -60,6 +72,10 @@ Groups: model, model + 3-year band (2012-2014, 2015-2017, ...), model + band + e
 | Speed label | `brzo` median <= 21 d (and >= 40 % gone in 30 d if known); `sporo` median > 45 d or < 20 % gone in 30 d; else `srednje`. `izbjegavaj` = sporo + stock up >= 10 % in 30 d + avg drop >= 5 % or >= 30 % of ads cut price. |
 
 All thresholds are constants at the top of `market_metrics.py`.
+
+The speed labels are currently hidden on the dashboard while the formula is reworked: set
+`SPEED_LABELS_PAUSED` to `false` in `frontend/src/refined/panel.ts` to show them again. The API still
+returns them.
 
 Known biases: for high-volume models page 1 covers only 1-3 days of new ads, so window drops catch
 mostly fast disappearances; the day-30 follow-up lane is there to balance that, but it is small
@@ -93,8 +109,8 @@ nakon ~3–4 sedmice praćenja." until a group passes the confidence gate.
 4. Daily: `market_panel` now defaults to `true` (so the VPS dispatch gets it) and the schedule fallback sets it
    explicitly; untick it for a feed-only run. Verify mode never visits OLX.
 
-Without step 1 the flag fails safe: the panel reports `failed` and the feed result, exit code and backups
-are unchanged.
+Without step 1 the flag fails safe: the panel reports `failed` and the run exits 1, while the feed result and
+backups are unchanged.
 
 ## Brand stock overview (`/pregled`)
 

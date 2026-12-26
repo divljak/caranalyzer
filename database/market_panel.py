@@ -317,8 +317,18 @@ class MarketPanelStore(PriorityWebsiteStore):
             return row[0] if row else None
 
     # -- writes
-    def record_observation(self, model, now, run_id, query, page, known_first_seen):
-        """Store today's stock + window for one model; returns counts. Call after the listing upserts."""
+    def observed_models(self, day):
+        """Model keys already read on this day (a same-day rerun does not visit them again)."""
+        with self.sessions() as session:
+            return {row[0] for row in session.query(ModelStockObservation.model_key).filter(
+                ModelStockObservation.observed_on == day)}
+
+    def record_observation(self, model, now, run_id, query, page, known_first_seen, unstored=frozenset()):
+        """Store today's stock + window for one model; returns counts. Call after the listing upserts.
+
+        ``unstored`` are ads of this page whose upsert failed: they stay in the window (they ARE on the
+        page, so they are never reported as dropped) but get no panel row.
+        """
         listings = page['listings']
         ids = [item['listing_id'] for item in listings]
         previous = self.previous_observation(model.key, now.date())
@@ -333,6 +343,8 @@ class MarketPanelStore(PriorityWebsiteStore):
             new = 0
             for rank, item in enumerate(listings, 1):
                 lid = item['listing_id']
+                if lid in unstored:
+                    continue
                 price = item['price'] if item.get('price_status') == 'priced' and item.get('price') else None
                 row = panel_rows.get(lid)
                 if row is None:

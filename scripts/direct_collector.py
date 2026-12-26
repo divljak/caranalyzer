@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from database.collector_connection import LockedSession, private_engine, verify_connection
-from database.run_outcome import exit_code
+from database.run_outcome import exit_code, panel_problem
 from scripts.backup_supabase import backup
 from scripts.sync_supabase import private_json, stamp
 
@@ -88,19 +88,29 @@ def panel_owed(store, config):
         return False
 
 
+def attach_panel(store, run_id, panel):
+    """Save the panel summary on the day's run; returns the error class if that failed."""
+    try:
+        store.attach_panel_report(run_id, {k: v for k, v in panel.items() if k != 'models'})
+    except Exception as exc:
+        return type(exc).__name__
+    return None
+
+
 def run_panel(db, store, browser, config, report):
     """After the feed: skipped when the feed was refused/paused. Never changes the feed's result."""
     if report.get('status') == 'paused':
         return {'status': 'skipped', 'stopped_reason': 'feed_paused'}
     from run_market_panel import collect_panel
+    # Stored first: a run killed mid-panel (job timeout) stays 'running', which the digest reports.
+    attach_panel(store, store.last_run_id, {'status': 'running'})
     try:
         panel = collect_panel(db, store, browser, config, run_id=store.last_run_id)
     except Exception as exc:  # e.g. migration not applied yet: keep the feed result, report the class only
-        return {'status': 'failed', 'stopped_reason': type(exc).__name__}
-    try:
-        store.attach_panel_report(store.last_run_id, {k: v for k, v in panel.items() if k != 'models'})
-    except Exception as exc:
-        panel['attach_error'] = type(exc).__name__
+        panel = {'status': 'failed', 'stopped_reason': type(exc).__name__}
+    error = attach_panel(store, store.last_run_id, panel)
+    if error:
+        panel['attach_error'] = error
     return panel
 
 
@@ -205,8 +215,12 @@ def main(argv=None):
                 result['collection'] = report
                 # 0 also for a run limited only by the page budget, or a duplicate trigger after a completed run
                 status = exit_code(report, store.completed_run_today(utcnow()))
-                if (result.get('market_panel') or {}).get('stopped_reason') == 'source_refusal':
-                    status = 1  # OLX refused the panel: 24 h pause is set; surface it like a feed refusal
+                # A failed or cut-short panel fails the run even when the feed was fine, so the workflow
+                # goes red, alerts, and the fallback run does not count today as done.
+                problem = panel_problem(result.get('market_panel'))
+                if problem:
+                    status = 1
+                    print(f'Market panel failed: {problem}.', file=sys.stderr)
                 with c.begin():
                     refresh_labels(c)
             result['after'] = backup(backup_engine, args.state_dir, 'after')
