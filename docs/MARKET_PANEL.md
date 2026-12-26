@@ -112,7 +112,7 @@ nakon ~3–4 sedmice praćenja." until a group passes the confidence gate.
 Without step 1 the flag fails safe: the panel reports `failed` and the run exits 1, while the feed result and
 backups are unchanged.
 
-## Brand stock overview (`/pregled`)
+## Brand stock overview (`/brzo?prikaz=marke`)
 
 Goal: how many active car ads **every** OLX brand has (all 137, not only the 35 tracked models) and how that
 changes week over week. OLX has no per-model counts in a light API, but it does give per-brand totals.
@@ -200,11 +200,11 @@ Findings:
 
 ### Dashboard
 
-`GET /api/panel/brands` (read-only; inside the optional link gate together with `/pregled`) returns every brand by
+`GET /api/panel/brands` (read-only; inside the optional link gate together with `/brzo`) returns every brand by
 latest total (descending), each with `change` / `change_pct` against the observation closest to 7 days earlier
 (5-16 days; none -> `null`, shown as "nema prethodne sedmice"), the observation date, and the tracked models of
 that brand (links to `/provjeri/<key>`). Before the migration or before the first weekly run it returns
-`brands: []` and `installed: false`, not a 500. The page `/pregled` ("Pregled marki") has a search box (ignores
+`brands: []` and `installed: false`, not a 500. The "Pregled marki" view of `/brzo` (`/pregled` redirects to it) has a search box (ignores
 case and diacritics), three orderings (most ads, biggest rise, biggest fall) and shows the observation date and the
 caveat "Broj oglasa po marki; ne govori koliko se brzo prodaju.".
 

@@ -840,6 +840,7 @@ def favicon():
         raise HTTPException(404, 'Icon unavailable')
     return FileResponse(frontend / 'favicon.ico')
 
+# Only /brzo and /provjeri are pages; the UI redirects the other addresses (old bookmarks, bot button).
 @app.get('/')
 @app.get('/brzo')
 @app.get('/provjeri')

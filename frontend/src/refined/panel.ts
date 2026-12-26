@@ -1,5 +1,4 @@
 // Market-panel dashboard: types, API client and Bosnian formatting. Read-only (GET only).
-import { api } from "../pages/dealerShared";
 
 export type Speed = "brzo" | "srednje" | "sporo" | "izbjegavaj";
 export type Confidence = "nema dovoljno podataka" | "okvirno" | "pouzdano";
@@ -165,11 +164,19 @@ export type BrandOverview = {
   empty_state: string;
 };
 
+async function api<T>(path: string): Promise<T> {
+  const r = await fetch(`/api/${path}`);
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(typeof e.detail === "string" ? e.detail : "Zahtjev nije uspio.");
+  }
+  return r.json();
+}
+
 export const panel = {
   brands: () => api<BrandOverview>("panel/brands"),
   overview: (level: Level) => api<Overview>(`panel/overview?level=${level}`),
-  models: () =>
-    api<{ models: PanelModel[]; access: "full" | "dashboard" }>("panel/models"),
+  models: () => api<{ models: PanelModel[] }>("panel/models"),
   lookup: (key: string, f: LookupFilters) => {
     const p = new URLSearchParams();
     if (f.year_min != null) p.set("year_min", String(f.year_min));
