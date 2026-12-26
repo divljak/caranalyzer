@@ -71,7 +71,7 @@ jobs:
           tests.test_website_sync tests.test_disappearances
           tests.test_website_navigation tests.test_pik_layout
           tests.test_market_panel tests.test_vehicle_specs tests.test_market_metrics
-          tests.test_brand_stock
+          tests.test_brand_stock tests.test_mileage_cap tests.test_panel_resilience
 
       - name: Check the parser against PIK markup in the image's Chromium (loopback only)
         run: >-

@@ -113,7 +113,7 @@ export default function BrandOverview() {
             </p>
             <p>
               Broj oglasa ne govori koliko se oglasi brzo prodaju. Za to
-              pogledaj „Šta se brzo prodaje“ (samo praćeni modeli).
+              pogledaj prikaz „Praćeni modeli“.
             </p>
           </div>
         </details>

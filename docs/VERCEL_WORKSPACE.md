@@ -36,8 +36,9 @@ and database failures return a generic retryable error without connection detail
 ## Dealer dashboard pages and the optional link (off by default)
 
 `/brzo` ("Šta se brzo prodaje") and `/provjeri` ("Provjeri model") read the market
-panel through GET-only `/api/panel/*` endpoints (see `docs/MARKET_PANEL.md`). By
-default they are served exactly like the other pages: on the protected preview
+panel through GET-only `/api/panel/*` endpoints (see `docs/MARKET_PANEL.md`). They
+are the only two pages of the UI. By
+default they are served exactly like the rest of the app: on the protected preview
 URL only. Production still returns 503.
 
 An optional share link exists for a person without a Vercel login. It is OFF unless
@@ -49,8 +50,8 @@ repository sets it. When it is set on a non-preview deployment:
   so it does not reach request logs. A correct key sets an HttpOnly, Secure,
   SameSite=Strict cookie (an HMAC of the key, valid 90 days) and opens `/brzo`.
 - With that cookie, only `/brzo`, `/provjeri*`, `/assets/*`, `/favicon.ico` and GET
-  `/api/panel/*` are served. Everything else (Market, Following, `/api/overview`,
-  writes) keeps returning 503. The UI hides the other pages.
+  `/api/panel/*` are served (plus `/pregled`, which redirects to the brand view of
+  `/brzo`). Everything else (`/api/overview`, writes) keeps returning 503.
 - Rotating the key revokes every cookie. Removing the variable closes production again.
 
 Turning it on would also need a production deployment (today production builds are
@@ -59,6 +60,10 @@ skipped and production has no `DATABASE_URL`), the production host in
 and none were made by the dashboard change.
 
 ## Evidence and freshness
+
+The Market, Model analysis, Compare and Following pages described from here on were
+removed later; their addresses redirect to `/brzo` or `/provjeri`, and their API
+endpoints remain. The text below is the record of that deployment.
 
 All four pages use the real same-origin API by default. `?demo=1` explicitly
 selects labeled illustrative data and separate browser-only saved searches.
@@ -78,7 +83,7 @@ this deployment. See `SUPABASE_IMPORT.md` for import reconciliation and provenan
 
 ## Checks
 
-Run the frontend build, active TypeScript/lint checks, evidence tests, dealer API
+Run the frontend build, TypeScript/lint checks, dealer API
 tests against a separate audit database, and `test_hosted_runtime.py`. Test hosted
 reads with the restricted role, compare response values with direct database
 aggregates, and verify Follow → reload → Following → Unfollow against Supabase.
