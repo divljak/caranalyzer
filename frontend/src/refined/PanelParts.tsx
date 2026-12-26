@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Info, TriangleAlert } from "lucide-react";
 import {
+  SPEED_LABELS_PAUSED,
   SPEED_TEXT,
   TREND_TEXT,
   pct,
@@ -44,27 +45,31 @@ export function PanelHeader({
           </p>
           {thresholds && (
             <ul>
-              <li>
-                Oznaka tek od {thresholds.min_panel_days} dana praćenja i{" "}
-                {thresholds.min_gone} nestalih oglasa; „pouzdano“ od{" "}
-                {thresholds.reliable_gone} nestalih i{" "}
-                {thresholds.reliable_panel_days} dana.
-              </li>
-              <li>
-                Brzo: medijan ≤ {thresholds.fast_max_days} dana (i ≥{" "}
-                {pct(thresholds.fast_min_share_30d)} nestalo u 30 dana, kad je
-                poznato).
-              </li>
-              <li>
-                Sporo: medijan &gt; {thresholds.slow_min_days} dana ili &lt;{" "}
-                {pct(thresholds.slow_max_share_30d)} nestalo u 30 dana.
-              </li>
-              <li>
-                Izbjegavaj: sporo + zaliha raste ≥{" "}
-                {pct(thresholds.avoid_stock_rise)} u 30 dana + cijene padaju
-                (prosječno ≥ {thresholds.avoid_avg_drop_pct} % ili ≥{" "}
-                {pct(thresholds.avoid_cut_share)} oglasa spustilo cijenu).
-              </li>
+              {!SPEED_LABELS_PAUSED && (
+                <>
+                <li>
+                  Oznaka tek od {thresholds.min_panel_days} dana praćenja i{" "}
+                  {thresholds.min_gone} nestalih oglasa; „pouzdano“ od{" "}
+                  {thresholds.reliable_gone} nestalih i{" "}
+                  {thresholds.reliable_panel_days} dana.
+                </li>
+                <li>
+                  Brzo: medijan ≤ {thresholds.fast_max_days} dana (i ≥{" "}
+                  {pct(thresholds.fast_min_share_30d)} nestalo u 30 dana, kad je
+                  poznato).
+                </li>
+                <li>
+                  Sporo: medijan &gt; {thresholds.slow_min_days} dana ili &lt;{" "}
+                  {pct(thresholds.slow_max_share_30d)} nestalo u 30 dana.
+                </li>
+                <li>
+                  Izbjegavaj: sporo + zaliha raste ≥{" "}
+                  {pct(thresholds.avoid_stock_rise)} u 30 dana + cijene padaju
+                  (prosječno ≥ {thresholds.avoid_avg_drop_pct} % ili ≥{" "}
+                  {pct(thresholds.avoid_cut_share)} oglasa spustilo cijenu).
+                </li>
+                </>
+              )}
               <li>
                 % nestalo u 30 dana tek kad je ishod poznat za ≥{" "}
                 {thresholds.min_30d_cohort} oglasa. Cijene: oglasi viđeni u
@@ -96,6 +101,7 @@ export function Caveats({ items }: { items: string[] }) {
 }
 
 export function SpeedBadge({ speed }: { speed: Speed | null }) {
+  if (SPEED_LABELS_PAUSED) return null;
   if (!speed) return <span className="speed-badge speed-none">bez oznake</span>;
   return <span className={`speed-badge speed-${speed}`}>{SPEED_TEXT[speed]}</span>;
 }

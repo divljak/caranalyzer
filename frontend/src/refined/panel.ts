@@ -213,6 +213,15 @@ export const dateBs = (v: string | null | undefined) =>
       )
     : "—";
 
+// The sell-speed labels (brzo / sporo / izbjegavaj) are hidden while their formula is being reworked.
+// The API still computes them; set this to false to show them again.
+export const SPEED_LABELS_PAUSED: boolean = true;
+export const SPEED_PAUSED_NOTE =
+  "Oznake brzine prodaje su pauzirane dok se formula ne ažurira.";
+/** Caveats of the pages that carried speed labels, with the pause note first. */
+export const speedCaveats = (items: string[]) =>
+  SPEED_LABELS_PAUSED ? [SPEED_PAUSED_NOTE, ...items] : items;
+
 export const SPEED_TEXT: Record<Speed, string> = {
   brzo: "Brzo",
   srednje: "Srednje",

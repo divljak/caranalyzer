@@ -13,7 +13,13 @@ import {
   YAxis,
 } from "recharts";
 import { QueryState, StateCard } from "./shared";
-import { Caveats, PanelHeader, Reliability, SpeedBadge, TrendArrow } from "./PanelParts";
+import {
+  Caveats,
+  PanelHeader,
+  Reliability,
+  SpeedBadge,
+  TrendArrow,
+} from "./PanelParts";
 import {
   EMPTY_STATE,
   GONE_BASIS_TEXT,
@@ -28,6 +34,7 @@ import {
   type LookupFilters,
   type PanelModel,
   type Point,
+  speedCaveats,
 } from "./panel";
 
 // Validated (CVD + contrast) on the dark surface; shape is the second cue.
@@ -75,7 +82,9 @@ export default function ModelCheck() {
         }
       />
       <Caveats
-        items={d?.caveats ?? ["Nestao oglas ≠ potvrđena prodaja.", "Cijene su tražene, ne prodajne."]}
+        items={speedCaveats(
+          d?.caveats ?? ["Nestao oglas ≠ potvrđena prodaja.", "Cijene su tražene, ne prodajne."],
+        )}
       />
       <CheckFilters
         key={`${modelKey}?${params.toString()}`}

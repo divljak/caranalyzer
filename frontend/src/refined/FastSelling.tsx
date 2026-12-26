@@ -3,9 +3,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ArrowDown, ArrowUp, Ban, Hourglass, Zap } from "lucide-react";
 import { QueryState, StateCard } from "./shared";
-import { Caveats, PanelHeader, Reliability, SpeedBadge, TrendArrow } from "./PanelParts";
+import {
+  Caveats,
+  PanelHeader,
+  Reliability,
+  SpeedBadge,
+  TrendArrow,
+} from "./PanelParts";
 import {
   EMPTY_STATE,
+  SPEED_LABELS_PAUSED,
   checkHref,
   dateBs,
   days,
@@ -17,6 +24,7 @@ import {
   signedPct,
   type Group,
   type Level,
+  speedCaveats,
 } from "./panel";
 
 type SortKey =
@@ -72,8 +80,14 @@ export default function FastSelling() {
     retry: false,
   });
   const d = query.data;
+  // With the labels paused there is no separate avoid list: its groups stay in the one table.
   const ranked = useMemo(
-    () => sortGroups(d?.ranked ?? [], sort.key, sort.asc),
+    () =>
+      sortGroups(
+        [...(d?.ranked ?? []), ...(SPEED_LABELS_PAUSED ? (d?.avoid ?? []) : [])],
+        sort.key,
+        sort.asc,
+      ),
     [d, sort],
   );
   const clickSort = (key: SortKey) =>
@@ -98,12 +112,12 @@ export default function FastSelling() {
         }
       />
       <Caveats
-        items={
+        items={speedCaveats(
           d?.caveats ?? [
             "Nestao oglas ≠ potvrđena prodaja.",
             "Cijene su tražene, ne prodajne.",
-          ]
-        }
+          ],
+        )}
       />
       <div className="level-switch" role="group" aria-label="Grupisanje">
         {LEVELS.map(([value, label]) => (
@@ -123,7 +137,7 @@ export default function FastSelling() {
           <Hourglass size={22} />
           <p>
             Praćenje traje {d.panel_days} {d.panel_days === 1 ? "dan" : "dana"}.
-            Oznaka „brzo / sporo“ se prikazuje tek od{" "}
+            {SPEED_LABELS_PAUSED ? "Poredak" : "Oznaka „brzo / sporo“"} se prikazuje tek od{" "}
             {d.thresholds.min_panel_days} dana i {d.thresholds.min_gone}{" "}
             nestalih oglasa po grupi.
           </p>
@@ -139,10 +153,14 @@ export default function FastSelling() {
         </StateCard>
       )}
       {d && ranked.length > 0 && (
-        <section className="surface-card panel-section" aria-label="Poredak brzine">
+        <section
+          className="surface-card panel-section"
+          aria-label={SPEED_LABELS_PAUSED ? "Modeli" : "Poredak brzine"}
+        >
           <div className="section-heading">
             <h2>
-              <Zap size={18} /> Poredak · najbrži prvi
+              <Zap size={18} />{" "}
+              {SPEED_LABELS_PAUSED ? "Modeli" : "Poredak · najbrži prvi"}
             </h2>
             <span className="muted-text">{ranked.length} grupa</span>
           </div>
@@ -163,7 +181,7 @@ export default function FastSelling() {
                       </button>
                     </th>
                   ))}
-                  <th scope="col">Oznaka</th>
+                  {!SPEED_LABELS_PAUSED && <th scope="col">Oznaka</th>}
                 </tr>
               </thead>
               <tbody>
@@ -175,7 +193,7 @@ export default function FastSelling() {
           </div>
         </section>
       )}
-      {d && d.avoid.length > 0 && (
+      {d && !SPEED_LABELS_PAUSED && d.avoid.length > 0 && (
         <section className="surface-card panel-section avoid-section" aria-label="Izbjegavaj">
           <div className="section-heading">
             <h2>
@@ -203,7 +221,8 @@ export default function FastSelling() {
       {d && d.collecting.length > 0 && (
         <details className="surface-card panel-section collecting" open={!d.ready}>
           <summary>
-            <Hourglass size={16} /> Još se skupljaju podaci · {d.collecting.length} grupa bez oznake
+            <Hourglass size={16} /> Još se skupljaju podaci · {d.collecting.length} grupa{" "}
+            {SPEED_LABELS_PAUSED ? "s premalo podataka" : "bez oznake"}
           </summary>
           <div className="panel-table-wrap" tabIndex={0} aria-label="Tabela, može se pomjerati lijevo-desno">
             <table className="panel-table compact">
@@ -247,7 +266,7 @@ export default function FastSelling() {
 
 function GroupRow({ g }: { g: Group }) {
   return (
-    <tr className={`speed-row-${g.speed}`}>
+    <tr className={SPEED_LABELS_PAUSED ? undefined : `speed-row-${g.speed}`}>
       <th scope="row">
         <Link to={checkHref(g)}>{g.label}</Link>
         <small>{[g.band, g.engine].filter(Boolean).join(" · ")}</small>
@@ -274,9 +293,11 @@ function GroupRow({ g }: { g: Group }) {
       <td>
         <Reliability n={g.n} confidence={g.confidence} />
       </td>
-      <td>
-        <SpeedBadge speed={g.speed} />
-      </td>
+      {!SPEED_LABELS_PAUSED && (
+        <td>
+          <SpeedBadge speed={g.speed} />
+        </td>
+      )}
     </tr>
   );
 }
