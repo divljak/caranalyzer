@@ -30,6 +30,14 @@ on:
       - tests/test_brand_overview_api.py
       - tests/test_run_outcome.py
       - tests/test_collector_health.py
+      - run_market_panel.py
+      - scrapers/olx_api_collector.py
+      - scrapers/olx_live_collector.py
+      - scrapers/olx_website_collector.py
+      - tests/test_mileage_cap.py
+      - tests/test_panel_resilience.py
+      - tests/test_market_panel.py
+      - tests/test_website_sync.py
       - requirements*.txt
 
 permissions:
@@ -97,3 +105,7 @@ jobs:
 
       - name: Run the run-outcome and health-check tests
         run: PYTHONPATH=tests .venv/bin/python -m unittest -v tests.test_run_outcome tests.test_collector_health
+
+      # Offline (fake browser, no OLX). One panel case needs the PostgreSQL above; collector-verify has none.
+      - name: Run the mileage-cap and panel-resilience tests
+        run: PYTHONPATH=tests .venv/bin/python -m unittest -v tests.test_mileage_cap tests.test_panel_resilience
