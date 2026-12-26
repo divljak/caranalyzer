@@ -193,7 +193,24 @@ export const panel = {
 export const EMPTY_STATE =
   "Podaci se skupljaju — prvi pouzdan poredak nakon ~3–4 sedmice praćenja.";
 
-const nf = new Intl.NumberFormat("bs-BA", { maximumFractionDigits: 0 });
+// Chrome reports bs-BA as supported but formats it with English/root patterns
+// ("18,800", "2026 M12 14"), so no locale tag is reliable for Bosnian. Numbers use
+// hr-BA (dot thousands, comma decimal), which Chrome renders correctly. Dates are
+// assembled from numeric parts plus a Bosnian month table, so they never depend on
+// browser locale data.
+const NUM_LOCALE = "hr-BA";
+const BS_MONTHS = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"] as const;
+const nf = new Intl.NumberFormat(NUM_LOCALE, { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat(NUM_LOCALE, {
+  maximumFractionDigits: 1,
+  minimumFractionDigits: 1,
+});
+const sarajevoParts = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  month: "numeric",
+  year: "numeric",
+  timeZone: "Europe/Sarajevo",
+});
 export const n0 = (v: number | null | undefined) =>
   v == null ? "—" : nf.format(v);
 export const km = (v: number | null | undefined) =>
@@ -209,16 +226,18 @@ export const signedInt = (v: number | null | undefined) =>
 export const signedPct1 = (v: number | null | undefined) =>
   v == null
     ? "—"
-    : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${new Intl.NumberFormat("bs-BA", { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(Math.abs(v))} %`;
+    : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${nf1.format(Math.abs(v))} %`;
 export const days = (v: number | null | undefined) =>
   v == null ? "—" : `${nf.format(Math.round(v))} ${Math.round(v) === 1 ? "dan" : "dana"}`;
-export const dateBs = (v: string | null | undefined) =>
-  v
-    ? new Date(v.length === 10 ? `${v}T12:00:00Z` : v).toLocaleDateString(
-        "bs-BA",
-        { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Sarajevo" },
-      )
-    : "—";
+export const dateBs = (v: string | null | undefined) => {
+  if (!v) return "—";
+  const parts = sarajevoParts.formatToParts(
+    new Date(v.length === 10 ? `${v}T12:00:00Z` : v),
+  );
+  const get = (t: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((p) => p.type === t)?.value);
+  return `${get("day")}. ${BS_MONTHS[get("month") - 1]} ${get("year")}.`;
+};
 
 // The sell-speed labels (brzo / sporo / izbjegavaj) are hidden while their formula is being reworked.
 // The API still computes them; set this to false to show them again.
