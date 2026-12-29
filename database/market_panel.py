@@ -79,13 +79,22 @@ class PanelBudget:
     feed_search_pages: int = 3
     detail_checks: int = 20
     panel_searches: int = 35
+    # Extra panel visits for models whose page timed out (same run or the fallback run). They stay
+    # inside daily_request_cap: ad-page checks are held back for them and returned if unused.
+    panel_retries: int = 0
     daily_request_cap: int = 60
     delay_seconds: float = 15
 
     def breakdown(self):
         return {'feed_search_pages': self.feed_search_pages, 'feed_page1_retry_max': FEED_RETRY_ALLOWANCE,
                 'detail_checks': self.detail_checks, 'panel_searches': self.panel_searches,
+                'panel_retries': self.panel_retries,
                 'daily_request_cap': self.daily_request_cap, 'delay_seconds': self.delay_seconds}
+
+    @property
+    def panel_visits(self):
+        """The panel's daily ceiling: one first read per model plus the retry reserve."""
+        return self.panel_searches + self.panel_retries
 
 
 @dataclass(frozen=True)
@@ -122,8 +131,9 @@ def parse_config(data):
     budget = PanelBudget(**{k: raw_budget[k] for k in PanelBudget.__dataclass_fields__ if k in raw_budget})
     if not (0 <= budget.feed_search_pages <= 3 and 0 <= budget.detail_checks <= 20):
         raise ConfigError('Feed pages must be 0-3 and detail checks 0-20 (existing collector ceilings)')
-    if not 0 <= budget.panel_searches <= MAX_PANEL_SEARCHES:
-        raise ConfigError(f'panel_searches must be 0-{MAX_PANEL_SEARCHES}')
+    if not (0 <= budget.panel_searches and 0 <= budget.panel_retries
+            and budget.panel_visits <= MAX_PANEL_SEARCHES):
+        raise ConfigError(f'panel_searches + panel_retries must be 0-{MAX_PANEL_SEARCHES}')
     if not 0 < budget.daily_request_cap <= MAX_DAILY_REQUESTS:
         raise ConfigError(f'daily_request_cap must be 1-{MAX_DAILY_REQUESTS}')
     if budget.feed_search_pages + FEED_RETRY_ALLOWANCE + budget.detail_checks >= budget.daily_request_cap:
@@ -266,6 +276,11 @@ class MarketPanelStore(PriorityWebsiteStore):
         with self.sessions() as session:
             row = session.get(MarketPanelBudget, now.date())
             return row.panel_visits if row else 0
+
+    def requests_used(self, now):
+        """Every OLX request counted against today's cap: feed pages, ad pages and panel searches."""
+        budget = self.budget(now)
+        return budget['search_used'] + budget['detail_used'] + self.panel_used(now)
 
     def reserve_panel(self, now, panel_limit, daily_cap, min_spacing):
         """Count a panel search BEFORE navigation (failures count too). Same pause/spacing as reserve()."""

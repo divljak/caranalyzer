@@ -3,7 +3,6 @@
 import argparse
 from datetime import datetime, timezone
 import os
-from selenium.common.exceptions import WebDriverException
 from sqlalchemy.exc import SQLAlchemyError
 import json
 import logging
@@ -15,18 +14,119 @@ from database.models import create_tables
 from database.discovery_coverage import discovery_window, request_efficiency
 from database.run_outcome import exit_code
 from database.website_tracking import BudgetExhausted, SourcePaused, WebsiteStore, create_website_tables
-from scrapers.olx_website_collector import WebsiteBlocked, WebsiteBrowser, WebsiteDOMTimeout, WebsiteReadError, parse_detail, parse_search, search_url
+from scrapers.olx_website_collector import (TIMEOUT_ERRORS, WebsiteBlocked, WebsiteBrowser, WebsiteDOMTimeout,
+                                            WebsiteReadError, driver_hung, parse_detail, parse_search, recover,
+                                            search_url)
 
 
 def utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-# The single page-1 retry waits this long on an idle, fresh Chromium (no OLX tab open).
+# The run's single search-page retry waits this long on an idle, fresh Chromium (no OLX tab open).
 # 17 Nov 2026: an immediate retry hit the same half-hydrated page and the day's budget
 # lost two visits; 16 Nov's retry worked. A pause gives a transient OLX-side stall time
 # to clear without adding a page load.
 PAGE1_RETRY_DELAY = 180
+
+
+def failure_record(context, exc):
+    record = {**context, 'exception': type(exc).__name__, 'message': str(exc)[:250]}
+    record.update(getattr(exc, 'diagnostics', None) or {})
+    return record
+
+
+def visitor(store, browser, report, context, *, search_pages, detail_checks, delay, now, sleep):
+    """One counted, spaced website visit; ``context`` remembers it for the failure record."""
+    def visit(url, kind, page=None, attempt=1):
+        context.update(phase=kind, url=url, page=page, attempt=attempt)
+        # After the single search retry, this run's search ceiling is one visit
+        # higher so the other pages still fit; every visit is still counted, spaced
+        # and subject to the persistent pause.
+        extra = {'retry_allowance': 1} if kind == 'search' and report['search_retries'] else {}
+        wait = store.reserve(kind, now(), search_pages, detail_checks, delay, **extra)
+        report[kind + '_attempted'] += 1
+        if wait:
+            sleep(wait)
+        return browser.read(url, kind)
+    return visit
+
+
+def check_listings(db, store, browser, visit, report, run_id, lids, now):
+    """Direct ad checks. One failed ad is recorded and skipped; two in a row stop the checks."""
+    consecutive_errors = 0
+    for lid in lids:
+        checked_at = now()
+        try:
+            result = parse_detail(visit(f'https://olx.ba/artikal/{lid}', 'detail', lid), lid)
+            checked_at = now()
+            if result['outcome'] == 'blocked':
+                raise WebsiteBlocked('Website access was refused')
+            if result['outcome'] == 'listed':
+                db.upsert_verified_listing(result['listing'], observed_at=checked_at)
+                report['observations'] += 1
+            store.record_check(run_id, lid, checked_at, result)
+            if result['outcome'] == 'check_failed':
+                report['errors'] += 1
+                consecutive_errors += 1
+            else:
+                report['details_completed'] += 1
+                consecutive_errors = 0
+        except SQLAlchemyError:
+            raise
+        except WebsiteBlocked:
+            store.record_check(run_id, lid, now(), {'outcome': 'blocked', 'evidence': {'reason': 'source_refusal'}})
+            raise
+        except (BudgetExhausted, SourcePaused):
+            raise
+        except Exception as exc:
+            report['errors'] += 1
+            consecutive_errors += 1
+            evidence = {'reason': type(exc).__name__}
+            if isinstance(exc, WebsiteDOMTimeout) and getattr(exc, 'diagnostics', None):
+                evidence['browser'] = exc.diagnostics
+            store.record_check(run_id, lid, now(), {'outcome': 'check_failed',
+                               'evidence': evidence})
+            if driver_hung(exc):
+                recover(browser)
+        if consecutive_errors >= 2:
+            raise WebsiteReadError('Two consecutive detail failures; stopping without retries')
+
+
+def top_up_details(db, store, browser, report, run_id, *, detail_checks, delay=15, now=utcnow, sleep=time.sleep):
+    """Use ad-page checks that were held back for market-panel retries and turned out not to be needed.
+
+    Adds to the run that sync() already finished. Skipped when that run was paused or stopped its own
+    checks. ``detail_checks`` is the day's ceiling, as in sync().
+    """
+    if report.get('stopped_reason') not in (None, 'discovery_budget_incomplete', 'search_page_timeout'):
+        return report
+    remaining = detail_checks - store.budget(now())['detail_used']
+    if remaining <= 0:
+        return report
+    context = {}
+    visit = visitor(store, browser, report, context, search_pages=0, detail_checks=detail_checks,
+                    delay=delay, now=now, sleep=sleep)
+    try:
+        check_listings(db, store, browser, visit, report, run_id, store.candidates(now(), remaining), now)
+    except WebsiteBlocked as exc:
+        report['failures'].append(failure_record(context, exc))
+        store.pause(now())
+        report.update(status='paused', stopped_reason='source_refusal', errors=report['errors'] + 1)
+    except (BudgetExhausted, SourcePaused):
+        pass
+    except Exception as exc:
+        report['failures'].append(failure_record(context, exc))
+        report.update(status='partial', errors=report['errors'] + 1,
+                      stopped_reason=type(exc).__name__ if isinstance(exc, SQLAlchemyError) else str(exc)[:250])
+    if report['errors'] and report['status'] == 'completed':
+        report['status'] = 'partial'
+    elif report['status'] == 'budget_exhausted' and report['details_completed']:  # it did check ads after all
+        report.update(status='partial', stopped_reason='discovery_budget_incomplete')
+    finished = now()
+    report['availability_coverage'] = store.coverage(finished)
+    store.finish_run(run_id, finished, report)
+    return report
 
 
 def sync(db, store, browser, *, search_pages=3, detail_checks=20, delay=15, brand=None, model=None,
@@ -49,52 +149,33 @@ def sync(db, store, browser, *, search_pages=3, detail_checks=20, delay=15, bran
                   scope=query, coverage='bounded_newest_sample', source_total=None, page_stats=[],
                   known_overlap=0, rejected=0, stopped_reason=None, sale_inference=False,
                   repeated_across_pages=0, seller_types={},
-                  search_retries=0, failures=[])
+                  search_retries=0, failures=[], skipped_pages=[])
     session_id, started = session_prefix + str(uuid.uuid4()), now()
     run_id = store.start_run(session_id, started, query, search_pages, detail_checks)
     log_id = db.add_scraping_log(session_id=session_id, start_time=started, status='running',
                                 source_query=query, pages_requested=search_pages, source_per_page=None)
-    seen, fingerprints, consecutive_errors = set(), set(), 0
+    seen, fingerprints = set(), set()
     validated_pages, terminal_page = 0, False
     discovery_pages, baseline = [], None
 
     context = {}
-
-    def visit(url, kind, page=None, attempt=1):
-        context.update(phase=kind, url=url, page=page, attempt=attempt)
-        # After the single page-1 retry, this run's search ceiling is one visit
-        # higher so pages 2-3 still fit; every visit is still counted, spaced
-        # and subject to the persistent pause.
-        extra = {'retry_allowance': 1} if kind == 'search' and report['search_retries'] else {}
-        wait = store.reserve(kind, now(), search_pages, detail_checks, delay, **extra)
-        report[kind + '_attempted'] += 1
-        if wait:
-            sleep(wait)
-        return browser.read(url, kind)
-
-    def failure(exc):
-        record = {**context, 'exception': type(exc).__name__, 'message': str(exc)[:250]}
-        record.update(getattr(exc, 'diagnostics', None) or {})
-        return record
+    visit = visitor(store, browser, report, context, search_pages=search_pages, detail_checks=detail_checks,
+                    delay=delay, now=now, sleep=sleep)
 
     def read_search(page_number):
         url = search_url(page_number, brand, model)
         try:
             return visit(url, 'search', page_number)
-        except (WebsiteDOMTimeout, WebDriverException) as exc:
-            # One bounded retry, page 1 or the run's first read, on navigation/DOM timeout or a
-            # renderer failure. Refusals (403/429/challenge) are WebsiteBlocked
-            # and never reach this branch.
-            # The run's very first search read counts as the cold-browser read even when page order is
-            # reversed (then it is the deepest page); page 1 stays eligible when it is read last.
-            if report['search_retries'] or not (page_number == 1 or report['search_attempted'] == 1):
+        except TIMEOUT_ERRORS as exc:
+            # One bounded retry per run, for whichever page times out first (navigation/DOM timeout
+            # or a renderer failure). Refusals (403/429/challenge) are WebsiteBlocked and never
+            # reach this branch.
+            if report['search_retries']:
                 raise
-            report['failures'].append({**failure(exc), 'retry_delay_s': retry_delay})
+            report['failures'].append({**failure_record(context, exc), 'retry_delay_s': retry_delay})
             report['search_retries'] += 1
             # Restart first, so the stalled OLX tab is closed during the pause.
-            restart = getattr(browser, 'restart', None)
-            if restart:
-                restart()
+            recover(browser)
             sleep(retry_delay)
             return visit(url, 'search', page_number, attempt=2)
 
@@ -106,7 +187,16 @@ def sync(db, store, browser, *, search_pages=3, detail_checks=20, delay=15, bran
             baseline = store.discovery_baseline(query, started)
         order = range(remaining_search, 0, -1) if reverse else range(1, remaining_search + 1)
         for page_number in order:
-            page = parse_search(read_search(page_number), page_number, query)
+            try:
+                raw = read_search(page_number)
+            except TIMEOUT_ERRORS as exc:
+                # Skip this page only: the others, the ad checks and the market panel still run.
+                report['failures'].append(failure_record(context, exc))
+                report['skipped_pages'].append(page_number)
+                report['errors'] += 1
+                recover(browser)
+                continue
+            page = parse_search(raw, page_number, query)
             ids = {item['listing_id'] for item in page['listings']}
             fingerprint = tuple(sorted(ids))
             if ids and fingerprint in fingerprints:
@@ -157,44 +247,16 @@ def sync(db, store, browser, *, search_pages=3, detail_checks=20, delay=15, bran
                     run_id, now(), query, baseline['ids'] if baseline else (), seen)
             except Exception as exc:  # ancillary; never fail collection (e.g. migration not applied yet)
                 report['disappearances'] = {'error': type(exc).__name__}
-        for lid in store.candidates(now(), remaining_details):
-            checked_at = now()
-            try:
-                result = parse_detail(visit(f'https://olx.ba/artikal/{lid}', 'detail', lid), lid)
-                checked_at = now()
-                if result['outcome'] == 'blocked':
-                    raise WebsiteBlocked('Website access was refused')
-                if result['outcome'] == 'listed':
-                    db.upsert_verified_listing(result['listing'], observed_at=checked_at)
-                    report['observations'] += 1
-                store.record_check(run_id, lid, checked_at, result)
-                if result['outcome'] == 'check_failed':
-                    report['errors'] += 1
-                    consecutive_errors += 1
-                else:
-                    report['details_completed'] += 1
-                    consecutive_errors = 0
-            except SQLAlchemyError:
-                raise
-            except WebsiteBlocked:
-                store.record_check(run_id, lid, now(), {'outcome': 'blocked', 'evidence': {'reason': 'source_refusal'}})
-                raise
-            except (BudgetExhausted, SourcePaused):
-                raise
-            except Exception as exc:
-                report['errors'] += 1
-                consecutive_errors += 1
-                evidence = {'reason': type(exc).__name__}
-                if isinstance(exc, WebsiteDOMTimeout) and getattr(exc, 'diagnostics', None):
-                    evidence['browser'] = exc.diagnostics
-                store.record_check(run_id, lid, now(), {'outcome': 'check_failed',
-                                   'evidence': evidence})
-            if consecutive_errors >= 2:
-                raise WebsiteReadError('Two consecutive detail failures; stopping without retries')
+        check_listings(db, store, browser, visit, report, run_id,
+                       store.candidates(now(), remaining_details), now)
         report['status'] = ('partial' if report['errors'] or report['rejected'] else
                             'completed' if report['discovery_complete'] or report['observations'] or report['details_completed'] else 'budget_exhausted')
+        if report['skipped_pages']:
+            report['stopped_reason'] = 'search_page_timeout'
+            if not report['observations'] and not report['details_completed']:
+                report['status'] = 'failed'
     except WebsiteBlocked as exc:
-        report['failures'].append(failure(exc))
+        report['failures'].append(failure_record(context, exc))
         store.pause(now())
         report.update(status='paused', stopped_reason='source_refusal', errors=report['errors'] + 1)
     except SourcePaused:
@@ -202,7 +264,7 @@ def sync(db, store, browser, *, search_pages=3, detail_checks=20, delay=15, bran
     except BudgetExhausted:
         report.update(status='budget_exhausted', stopped_reason='daily_page_budget')
     except Exception as exc:
-        report['failures'].append(failure(exc))
+        report['failures'].append(failure_record(context, exc))
         report.update(status='partial' if report['observations'] else 'failed',
                       stopped_reason=type(exc).__name__ if isinstance(exc, SQLAlchemyError) else str(exc)[:250], errors=report['errors'] + 1)
     finally:

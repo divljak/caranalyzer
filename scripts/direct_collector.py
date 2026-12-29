@@ -79,13 +79,58 @@ def verify_writes(c):
         tx.rollback()
 
 
-def panel_owed(store, config):
+def panel_coverage(store, config):
+    """Which configured models were read today (UTC), over all of today's runs."""
     from run_website_sync import utcnow
     try:
-        return (store.panel_used(utcnow()) < config.budget.panel_searches
-                and any(m.configured for m in config.models))
-    except Exception:  # panel tables not installed: nothing to run
+        read = store.observed_models(utcnow().date())
+    except Exception:  # panel tables not installed
+        return None
+    configured = [m.key for m in config.models if m.configured]
+    missing = [key for key in configured if key not in read]
+    return {'tracked': len(configured), 'read': len(configured) - len(missing), 'missing': missing}
+
+
+def panel_owed(store, config):
+    from run_website_sync import utcnow
+    coverage = panel_coverage(store, config)
+    if not coverage or not coverage['missing']:
         return False
+    try:
+        return (store.panel_used(utcnow()) < config.budget.panel_visits
+                and store.requests_used(utcnow()) < config.budget.daily_request_cap)
+    except Exception:
+        return False
+
+
+def detail_limit(store, config, search_pages, detail_checks):
+    """Today's ad-page ceiling for the feed, so the day's cap still covers the panel.
+
+    While a tracked model is unread, everything the panel may still use (first reads and retries) is
+    held back; once all are read only what the panel actually used counts.
+    """
+    from database.market_panel import FEED_RETRY_ALLOWANCE, MAX_DAILY_REQUESTS
+    from run_website_sync import utcnow
+    cap = config.budget.daily_request_cap if config else MAX_DAILY_REQUESTS
+    try:
+        held = store.panel_used(utcnow())
+        coverage = panel_coverage(store, config) if config else None
+        if coverage and coverage['missing']:
+            held = max(held, config.budget.panel_visits)
+    except Exception:  # panel tables not installed: nothing to hold back
+        return detail_checks
+    return min(detail_checks, max(0, cap - search_pages - FEED_RETRY_ALLOWANCE - held))
+
+
+def released_detail_limit(store, config, search_pages, detail_checks):
+    """Ad-page ceiling after the panel: give back the held visits it no longer needs."""
+    from run_website_sync import utcnow
+    budget, used = store.budget(utcnow()), store.panel_used(utcnow())
+    missing = len(panel_coverage(store, config)['missing'])
+    hold = min(missing, max(0, config.budget.panel_visits - used))
+    feed = budget['search_used'] if budget['search_used'] >= search_pages else search_pages
+    spare = config.budget.daily_request_cap - feed - budget['detail_used'] - used - hold
+    return min(detail_checks, budget['detail_used'] + max(0, spare))
 
 
 def attach_panel(store, run_id, panel):
@@ -173,7 +218,7 @@ def main(argv=None):
             return status  # the finally block below still writes the attempt marker and prints the summary
         from database.db_manager import db_manager
         from database.collection_priority import PriorityWebsiteStore
-        from run_website_sync import utcnow, sync
+        from run_website_sync import utcnow, sync, top_up_details
         from scrapers.olx_website_collector import WebsiteBrowser
         from market_labels import refresh_labels
         panel_config = None
@@ -198,21 +243,47 @@ def main(argv=None):
                 expire_interrupted(c)
                 budget = store.budget(utcnow())
                 paused = budget['pause_until'] and budget['pause_until'] > utcnow().isoformat() + 'Z'
-                exhausted = budget['search_used'] >= search_pages and budget['detail_used'] >= detail_checks
+                if panel_config is not None:
+                    feed_details = detail_limit(store, panel_config, search_pages, detail_checks)
+                else:  # a feed-only run after a panel run today must still respect the daily cap
+                    from database.market_panel import MarketPanelStore
+                    reader = MarketPanelStore(db_manager.engine)
+                    reader.sessions = store.sessions  # stay on the pinned, locked connection
+                    feed_details = detail_limit(reader, None, search_pages, detail_checks)
+                exhausted = budget['search_used'] >= search_pages and budget['detail_used'] >= feed_details
+                limits = {'search_pages': search_pages, 'detail_checks': feed_details, 'session_prefix': 'direct-'}
+
+                def panel_and_top_up(browser, report):
+                    result['market_panel'] = run_panel(db_manager, store, browser, panel_config, report)
+                    if result['market_panel'].get('status') in {'completed', 'partial', 'budget_exhausted'}:
+                        try:
+                            top_up_details(db_manager, store, browser, report, store.last_run_id, delay=delay,
+                                           detail_checks=released_detail_limit(store, panel_config, search_pages,
+                                                                               detail_checks))
+                        except Exception as exc:  # ancillary: the feed and panel results stand
+                            result['detail_top_up_error'] = type(exc).__name__
+
                 # Log honest skipped attempts without launching a browser or spending budgets.
                 if paused or exhausted:
-                    report = sync(db_manager, store, None, session_prefix='direct-')
-                    # A forced rerun after the feed already used its pages may still owe panel searches.
+                    report = sync(db_manager, store, None, **limits)
+                    # The fallback run: models the earlier run missed are read even when the feed is done.
                     if panel_config is not None and not paused and panel_owed(store, panel_config):
                         with WebsiteBrowser() as browser:
-                            result['market_panel'] = run_panel(db_manager, store, browser, panel_config, report)
+                            panel_and_top_up(browser, report)
                 else:
                     with WebsiteBrowser() as browser:
-                        report = sync(db_manager, store, browser, search_pages=search_pages, detail_checks=detail_checks,
-                                      delay=delay, session_prefix='direct-')
+                        report = sync(db_manager, store, browser, delay=delay, **limits)
                         if panel_config is not None:
-                            result['market_panel'] = run_panel(db_manager, store, browser, panel_config, report)
+                            panel_and_top_up(browser, report)
                 result['collection'] = report
+                coverage = panel_coverage(store, panel_config) if panel_config is not None else None
+                if coverage:
+                    panel = result.setdefault('market_panel', {
+                        'status': 'skipped', 'stopped_reason': 'feed_paused' if paused else 'nothing_owed'})
+                    panel['coverage'] = coverage
+                    error = attach_panel(store, store.last_run_id, panel)
+                    if error:
+                        panel['attach_error'] = error
                 # 0 also for a run limited only by the page budget, or a duplicate trigger after a completed run
                 status = exit_code(report, store.completed_run_today(utcnow()))
                 # A failed or cut-short panel fails the run even when the feed was fine, so the workflow
@@ -221,6 +292,9 @@ def main(argv=None):
                 if problem:
                     status = 1
                     print(f'Market panel failed: {problem}.', file=sys.stderr)
+                if coverage and coverage['missing']:
+                    print(f"Partial coverage: {coverage['read']}/{coverage['tracked']} tracked models read today. "
+                          f"Missing: {', '.join(coverage['missing'])}", file=sys.stderr)
                 with c.begin():
                     refresh_labels(c)
             result['after'] = backup(backup_engine, args.state_dir, 'after')

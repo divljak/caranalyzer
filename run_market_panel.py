@@ -4,9 +4,11 @@ Rules (same as the existing collector, enforced in MarketPanelStore.reserve_pane
 - every visit is counted before navigation, at least 15 s apart, under a hard daily cap;
 - a refusal (403/429/challenge -> WebsiteBlocked) pauses ALL website checks for 24 h and stops
   the run at once; a pause already in force means no visit at all;
-- read failures never retry the same model; three failed models in a row stop the run;
+- a model whose page times out gets one delayed retry, only from the visits spare after one first read
+  per model, then it is skipped; other read failures are not retried;
+- three failed models in a row stop the run;
 - an ad the database rejects is logged and skipped, never its model or the run;
-- a same-day rerun does not visit models that were already read.
+- a same-day rerun (the fallback) visits only the models that were not read yet.
 Browser and clock are injected so tests never visit OLX.
 """
 from datetime import datetime, timezone
@@ -19,10 +21,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.db_manager import BAD_ROW_ERRORS, db_error_reason
 from database.market_panel import PanelBudgetExhausted, panel_search_url
 from database.website_tracking import SourcePaused
-from scrapers.olx_website_collector import WebsiteBlocked, WebsiteDOMTimeout, WebsiteReadError, parse_search
+from scrapers.olx_website_collector import (TIMEOUT_ERRORS, WebsiteBlocked, WebsiteDOMTimeout, WebsiteReadError,
+                                            parse_search, recover)
 from scrapers.vehicle_specs import engine_token, parse_specs
 
 MAX_CONSECUTIVE_FAILURES = 3
+# Pause on a fresh, idle Chromium before a timed-out model is read once more.
+PAGE_RETRY_DELAY = 60
 
 log = logging.getLogger(__name__)
 
@@ -83,10 +88,17 @@ def mostly_unstored(unstored, listings):
     return len(unstored) >= 2 and len(unstored) * 2 > len(listings)
 
 
-def collect_panel(db, store, browser, config, *, run_id=None, now=utcnow, sleep=time.sleep):
+def retry_allowance(store, budget, pending, now):
+    """Retries this run may make: half the spare visits (rounded up), the rest stays for the fallback."""
+    left = min(budget.panel_visits - store.panel_used(now), budget.daily_request_cap - store.requests_used(now))
+    return (max(0, left - pending) + 1) // 2
+
+
+def collect_panel(db, store, browser, config, *, run_id=None, now=utcnow, sleep=time.sleep,
+                  retry_delay=PAGE_RETRY_DELAY):
     budget = config.budget
     configured = [m for m in config.models if m.configured]
-    report = {'status': 'running', 'attempted': 0, 'observed': 0, 'new_listings': 0, 'dropped': 0,
+    report = {'status': 'running', 'attempted': 0, 'retries': 0, 'observed': 0, 'new_listings': 0, 'dropped': 0,
               'listings_upserted': 0, 'failures': [], 'models': [], 'stopped_reason': None,
               'skipped_listings': [], 'already_observed': [], 'not_attempted': [],
               'skipped_unconfigured': config.missing_olx_params(), 'budget': budget.breakdown(),
@@ -110,28 +122,47 @@ def collect_panel(db, store, browser, config, *, run_id=None, now=utcnow, sleep=
         done = store.observed_models(today)
         report['already_observed'] = [m.key for m in configured if m.key in done]
         pending = [m for m in rotated(configured, today) if m.key not in done]
+        max_retries = retry_allowance(store, budget, len(pending), now())
         for model in pending:
             if report['attempted'] >= budget.panel_searches:
                 report['stopped_reason'] = 'panel_budget'
                 break
             current = model.key
             url = panel_search_url(model.olx_params)
-            wait = store.reserve_panel(now(), budget.panel_searches, budget.daily_request_cap, budget.delay_seconds)
+            wait = store.reserve_panel(now(), budget.panel_visits, budget.daily_request_cap, budget.delay_seconds)
             report['attempted'] += 1
             tried.add(model.key)
             if wait:
                 sleep(wait)
-            try:
-                page = parse_search(browser.read(url, 'search'), 1, url)
-            except WebsiteBlocked:
-                raise
-            except (WebsiteReadError, WebsiteDOMTimeout, WebDriverException) as exc:
-                details = {'message': str(exc)[:200], **(getattr(exc, 'diagnostics', None) or {})}
-                if model_failed(model, failure_reason(exc), type(exc).__name__, **details):
+            page, error, attempts = None, None, 1
+            while page is None:
+                try:
+                    page = parse_search(browser.read(url, 'search'), 1, url)
+                except WebsiteBlocked:
+                    raise
+                except (WebsiteReadError, *TIMEOUT_ERRORS) as exc:
+                    error = exc
+                    if not isinstance(exc, TIMEOUT_ERRORS):
+                        break
+                    recover(browser)
+                    if attempts > 1 or report['retries'] >= max_retries:
+                        break
+                    log.warning('Panel model %s timed out; retrying once', model.key)
+                    sleep(retry_delay)
+                    try:
+                        wait = store.reserve_panel(now(), budget.panel_visits, budget.daily_request_cap,
+                                                   budget.delay_seconds)
+                    except PanelBudgetExhausted:
+                        break
+                    attempts += 1
+                    report['retries'] += 1
+                    if wait:
+                        sleep(wait)
+            if page is None:
+                details = {'message': str(error)[:200], 'attempts': attempts,
+                           **(getattr(error, 'diagnostics', None) or {})}
+                if model_failed(model, failure_reason(error), type(error).__name__, **details):
                     break
-                restart = getattr(browser, 'restart', None)
-                if restart and isinstance(exc, (WebsiteDOMTimeout, WebDriverException)):
-                    restart()
                 continue
             observed_at = now()
             try:

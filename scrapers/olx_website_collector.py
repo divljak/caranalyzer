@@ -1,4 +1,4 @@
-"""Read rendered website pages only. No direct OLX API calls; the only retry is one bounded, delayed page-1 retry in the caller."""
+"""Read rendered website pages only. No direct OLX API calls; retries are bounded, delayed and made by the callers."""
 from datetime import datetime
 import json
 import logging
@@ -10,10 +10,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from selenium import webdriver
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
+from urllib3.exceptions import HTTPError as DriverTransportError
 
 from config.settings import plausible_mileage
 from scrapers.olx_live_collector import OLXLiveCollector
@@ -124,6 +125,25 @@ class WebsiteBlocked(WebsiteReadError):
 class WebsiteDOMTimeout(WebsiteReadError):
     """The reserved visit never produced a verified rendered page."""
     pass
+
+
+# A page visit that timed out: worth one delayed retry, then skipping that page or model.
+TIMEOUT_ERRORS = (WebsiteDOMTimeout, WebDriverException)
+
+
+def driver_hung(exc):
+    """True when chromedriver itself stopped answering, so the browser needs a restart."""
+    return 'transport_error' in (getattr(exc, 'diagnostics', None) or {})
+
+
+def recover(browser):
+    """Fresh Chromium after a timed-out visit, never after a refusal. A failed start is retried by the next read."""
+    restart = getattr(browser, 'restart', None)
+    if restart:
+        try:
+            restart()
+        except Exception as exc:
+            logging.getLogger(__name__).warning('Browser restart failed: %s', type(exc).__name__)
 
 
 def search_url(page=1, brand=None, model=None):
@@ -390,7 +410,7 @@ class WebsiteBrowser:
         self.close()
 
     def restart(self):
-        """Fresh Chromium process for the single bounded page-1 retry. Never used after a refusal."""
+        """Fresh Chromium process before a bounded retry. Never used after a refusal."""
         self.close()
         return self.__enter__()
 
@@ -450,6 +470,18 @@ class WebsiteBrowser:
     def read(self, url, kind):
         if kind not in {'search', 'detail'}:
             raise ValueError('Unknown website page kind')
+        if getattr(self, 'driver', False) is None:  # an earlier restart failed
+            self.__enter__()
+        try:
+            return self._read(url, kind)
+        except (DriverTransportError, TimeoutError, ConnectionError) as exc:
+            # A hung renderer makes chromedriver itself time out. Selenium raises that as a urllib3 or
+            # socket error, not a WebDriverException, so report it as the page timeout it is.
+            error = WebsiteDOMTimeout('Browser driver stopped responding')
+            error.diagnostics = {'stage': kind, 'url': url, 'transport_error': type(exc).__name__}
+            raise error from exc
+
+    def _read(self, url, kind):
         expected_id = listing_id(url) if kind == 'detail' else None
         started = time.monotonic()
         navigation_ms = dom_ms = None

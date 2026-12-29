@@ -6,6 +6,7 @@
     "feed_search_pages": 3,
     "detail_checks": 20,
     "panel_searches": 35,
+    "panel_retries": 5,
     "daily_request_cap": 60,
     "delay_seconds": 15
   },

@@ -30,9 +30,10 @@ in `config/tracked_models.json` that has an OLX filter:
 | What | Requests |
 | --- | --- |
 | Feed: newest pages (unchanged) | 3 (+1 only for the single page-1 retry) |
-| Ad-page checks (unchanged count, panel-aware priority) | 20 |
+| Ad-page checks (panel-aware priority) | up to 20 |
 | Market panel: one page-1 search per configured model | 35 |
-| **Total** | **58, at most 59; hard cap 60** |
+| Market panel retries for timed-out models (`panel_retries`) | 0-5 |
+| **Total** | **at most 60 (`daily_request_cap`), hard** |
 
 - Every visit is counted before navigation, at least 15 s apart (shared spacing with the feed).
 - Panel searches have their own counter (`market_panel_budget`) and the cap counts feed + details + panel.
@@ -42,15 +43,26 @@ in `config/tracked_models.json` that has an OLX filter:
 - An ad the database rejects (out of range, too long, constraint) is logged and skipped. Its model and the
   rest of the run continue; a page where most ads are rejected counts as a failed model.
 - A same-day rerun (the schedule fallback) visits only models not yet read that day, within the same caps.
+
+### Timeouts and retries
+
+- **Feed:** the first search page that times out gets one retry (3 min later, fresh browser). A page that still
+  times out is skipped (`skipped_pages` in the run report); the other pages, ad checks and panel still run.
+  A timed-out ad page is recorded as `check_failed`; two in a row stop the ad checks, not the run.
+- **Panel:** a timed-out model is read once more after 60 s, then skipped. One run may spend half of the spare
+  panel visits on retries (3 of 5 on a normal day); the rest is left for the fallback.
+- **Budget:** while a tracked model is unread, ad-page checks stop at 16 so that 35 + 5 panel visits fit under
+  60. After the panel, the checks that were held back and are not needed run (back up to 20 on a normal day).
+- **Coverage:** `market_panel.coverage` in the run report lists the models still unread today. Any missing model
+  fails the run, so the fallback does not count the day as done, and the health check names them.
 - Mileage that is negative or above 500,000 km is stored as unknown.
 
 ### When the panel fails the run
 
 The collector exits 1 (red job, Telegram alert, the fallback does not count the day as done) when the panel
-did not finish, raised, was paused or refused, stopped after three failed models in a row, read no model
-while some failed, or had more than 3 failed models. Skipped ads, up to 3 failed models and a planned budget
-stop (`panel_budget`, `daily_cap`) do not fail it. The morning digest then shows a warning instead of
-"Sve radi". The rule is `panel_problem` in `database/run_outcome.py`.
+did not finish, raised, was paused or refused, stopped after three failed models in a row, or left **any**
+tracked model unread today (also after a planned budget stop). Skipped ads do not fail it. The morning digest
+then shows a warning instead of "Sve radi". The rule is `panel_problem` in `database/run_outcome.py`.
 - The model order rotates daily, so a stop never skips the same models every day.
 
 Extra run time: measured ~2 min per model (15 s spacing + page load), ~70 min for 35 models. `daily-collect.yml` timeout is 100 min.

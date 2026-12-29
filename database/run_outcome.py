@@ -53,9 +53,10 @@ def panel_problem(panel):
     """Why a market panel run counts as failed, or None when it is healthy (or there was none).
 
     Failed: it did not finish, raised, was paused or refused, stopped after failures in a row, read no
-    model while some failed, or more than PANEL_TOLERATED_MODEL_FAILURES models failed. Not failed:
-    skipped ads, up to that many failed models, a planned budget stop, or a feed that was already paused
-    (the feed result reports that itself).
+    model while some failed, more than PANEL_TOLERATED_MODEL_FAILURES models failed, or any tracked
+    model is still unread today (``coverage``, recorded by the collector). Not failed: skipped ads, a
+    feed that was already paused (the feed result reports that itself) and, for reports without
+    ``coverage``, up to that many failed models or a planned budget stop.
     """
     if not panel:
         return None
@@ -72,6 +73,9 @@ def panel_problem(panel):
         return "no_model_read"
     if len(failed) > PANEL_TOLERATED_MODEL_FAILURES:
         return "too_many_model_failures"
+    coverage = panel.get("coverage")
+    if isinstance(coverage, dict) and coverage.get("missing"):
+        return "incomplete_coverage"
     return None
 
 

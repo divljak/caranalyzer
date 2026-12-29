@@ -37,16 +37,67 @@ class EvaluateRuns(unittest.TestCase):
         self.assertIsNotNone(ca.evaluate_runs([], NOW))
 
 
+TRACKED = ca.tracked_models()
+
+
+def report(missing=()):
+    return {'market_panel': {'coverage': {'tracked': len(TRACKED), 'read': len(TRACKED) - len(missing),
+                                          'missing': list(missing)}}}
+
+
+class Coverage(unittest.TestCase):
+    def check(self, runs, reports):
+        return ca.evaluate_coverage(runs, NOW, TRACKED, lambda r: reports.get(r['url']))
+
+    def test_31_of_35_is_partial_and_names_the_missing_models(self):
+        verdict = self.check([run(3, 'failure', url='a')], {'a': report(TRACKED[:4])})
+        self.assertEqual(35, len(TRACKED))
+        self.assertIn('31 of 35 tracked models read today', verdict['reason'])
+        for key in TRACKED[:4]:
+            self.assertIn(key, verdict['reason'])
+        self.assertEqual('a', verdict['url'])
+
+    def test_the_fallback_completing_the_day_is_healthy(self):
+        runs = [run(3, 'failure', url='a'), run(1, url='b')]
+        self.assertIsNone(self.check(runs, {'a': report(TRACKED[:4]), 'b': report()}))
+
+    def test_a_report_without_coverage_counts_the_models_it_shows(self):
+        old = {'market_panel': {'already_observed': TRACKED[:30], 'models': [{'model_key': TRACKED[30]}]}}
+        self.assertIn('31 of 35', self.check([run(2, url='a')], {'a': old})['reason'])
+
+    def test_no_report_no_run_and_verify_runs(self):
+        self.assertIn('no run report', self.check([run(2, url='a')], {})['reason'])
+        self.assertIn('no daily run today', self.check([run(30, url='a')], {'a': report()})['reason'])
+        verify = run(1, title='Daily collection (manual, verify only)', url='v')
+        self.assertIn('0 of 35', self.check([verify], {'v': report()})['reason'])
+
+    def test_report_download_uses_the_runs_diagnostics_artifact(self):
+        commands = []
+
+        def runner(command, **kwargs):
+            commands.append(command)
+            folder = command[command.index('--dir') + 1]
+            with open(folder + '/collection.json', 'w') as handle:
+                handle.write('{"market_panel": {}}')
+        self.assertEqual({'market_panel': {}}, ca.gh_report({'databaseId': 7}, runner))
+        self.assertIn('daily-collection-diagnostics-7', commands[0])
+
+        def missing(command, **kwargs):
+            raise ca.subprocess.CalledProcessError(1, command)
+        self.assertIsNone(ca.gh_report({'databaseId': 7}, missing))
+
+
 class Main(unittest.TestCase):
     ENV = {'TELEGRAM_BOT_TOKEN': 'SECRET-TOKEN', 'TELEGRAM_CHAT_ID': '-100, -200'}
 
-    def call(self, argv, env=None, runs=(), sender=None):
+    def call(self, argv, env=None, runs=(), sender=None, missing=()):
         sent = []
         out, err = io.StringIO(), io.StringIO()
         def fake(token, chat, text):
             sent.append((token, chat, text)); return True
         with redirect_stdout(out), redirect_stderr(err):
-            code = ca.main(argv, env if env is not None else self.ENV, NOW, lambda: list(runs), sender or fake)
+            code = ca.main(argv, env if env is not None else self.ENV, NOW, lambda: list(runs), sender or fake,
+                           lambda r: report(missing))
         return code, sent, out.getvalue() + err.getvalue()
 
     def test_failure_sends_to_first_chat_with_link(self):
@@ -71,6 +122,18 @@ class Main(unittest.TestCase):
     def test_stale_alerts(self):
         code, sent, _ = self.call(['stale'], runs=[run(30)])
         self.assertEqual(code, 0); self.assertIn('no successful daily collection', sent[0][2])
+
+    def test_partial_coverage_alerts_even_after_a_successful_run(self):
+        code, sent, _ = self.call(['stale'], runs=[run(2)], missing=TRACKED[:4])
+        self.assertEqual((0, 1), (code, len(sent)))
+        self.assertIn('PARTIAL', sent[0][2])
+        self.assertIn('31 of 35', sent[0][2])
+
+    def test_stale_and_partial_share_one_message(self):
+        code, sent, _ = self.call(['stale'], runs=[run(2, 'failure')], missing=TRACKED[:1])
+        self.assertEqual(1, len(sent))
+        self.assertIn('no successful daily collection', sent[0][2])
+        self.assertIn('34 of 35', sent[0][2])
 
     def test_send_error_never_leaks_token(self):
         def boom(*a): raise RuntimeError('https://api.telegram.org/botSECRET-TOKEN/x')

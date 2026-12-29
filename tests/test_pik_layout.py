@@ -1,4 +1,4 @@
-"""PIK relaunch (10 Nov 2026) fixtures and the bounded page-1 retry. No network requests."""
+"""PIK relaunch (10 Nov 2026) fixtures and the bounded search-page retry. No network requests."""
 from datetime import datetime, timedelta
 import json
 import unittest
@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from database.db_manager import DatabaseManager
 from database.models import Base, CarListing
+from database.run_outcome import exit_code
 from database.website_tracking import BudgetExhausted, WebsiteBudget, WebsiteRun, WebsiteStore
 from run_website_sync import sync
 from scrapers.olx_website_collector import (WebsiteBlocked, WebsiteDOMTimeout, WebsiteReadError, listing_id,
@@ -162,26 +163,29 @@ class PageOneRetryTests(unittest.TestCase):
         # 17 Nov 2026 shape: both reads half-hydrated. The retry waits 3 min after closing the
         # stalled tab; the run makes at most one extra page load and keeps 15 s+ spacing.
         events = []
-        test, failures = self, [self.dom_timeout(), self.dom_timeout()]
+        test = self
 
         class Browser:
             def read(self, url, kind):
                 events.append(('read', test.clock))
-                raise failures.pop(0)
+                raise test.dom_timeout()
 
             def restart(self):
                 events.append(('restart', test.clock))
 
         report = sync(self.db, self.store, Browser(), search_pages=3, detail_checks=0,
                       now=self.now, sleep=self.sleep)
-        self.assertEqual(['read', 'restart', 'read'], [e[0] for e in events])
+        # One retry for the whole run; every later page that times out is skipped on a fresh browser.
+        self.assertEqual(['read', 'restart', 'read', 'restart', 'read', 'restart', 'read', 'restart'],
+                         [e[0] for e in events])
         self.assertEqual(events[0][1], events[1][1])  # the stalled tab is closed at once
         self.assertGreaterEqual((events[2][1] - events[1][1]).total_seconds(), 180)
-        self.assertEqual((2, 1, 'failed'), (report['search_attempted'], report['search_retries'], report['status']))
+        self.assertEqual((4, 1, 'failed'), (report['search_attempted'], report['search_retries'], report['status']))
+        self.assertEqual(([3, 2, 1], 'search_page_timeout'), (report['skipped_pages'], report['stopped_reason']))
         self.assertEqual(180, report['failures'][0]['retry_delay_s'])
         self.assertNotIn('retry_delay_s', report['failures'][1])
         with self.sessions() as s:
-            self.assertEqual(2, s.get(WebsiteBudget, 1).search_visits)
+            self.assertEqual(4, s.get(WebsiteBudget, 1).search_visits)  # never more than 3 pages + 1 retry
 
     def test_retry_delay_never_follows_a_refusal(self):
         report, browser = self.run_sync([WebsiteBlocked('Website access was refused')])
@@ -195,12 +199,35 @@ class PageOneRetryTests(unittest.TestCase):
         report, browser = self.run_sync([TimeoutException('renderer timeout')])
         self.assertEqual((1, 1, 'completed'), (browser.restarts, report['search_retries'], report['status']))
 
-    def test_second_timeout_fails_with_both_attempts_recorded(self):
+    def test_second_timeout_skips_the_page_and_reads_the_others(self):
         report, browser = self.run_sync([self.dom_timeout(), self.dom_timeout()])
-        self.assertEqual((1, 2, 'failed'), (browser.restarts, len(browser.calls), report['status']))
+        self.assertEqual((2, 4, 'partial'), (browser.restarts, len(browser.calls), report['status']))
         self.assertEqual([1, 2], [f['attempt'] for f in report['failures']])
         self.assertTrue(all(f['final_url'] == search_url(1) for f in report['failures']))
-        self.assertEqual('Reserved visit did not produce a verified DOM', report['stopped_reason'])
+        self.assertEqual(([1], 'search_page_timeout', 1, 0, 4),
+                         (report['skipped_pages'], report['stopped_reason'], report['errors'],
+                          report['discovery_complete'], report['observations']))
+        self.assertEqual(1, exit_code(report))  # red run, so the fallback does not count the day as done
+        with self.sessions() as s:
+            self.assertEqual([1], json.loads(s.query(WebsiteRun).one().report)['skipped_pages'])
+
+    def test_a_skipped_search_page_still_runs_the_ad_checks(self):
+        test = self
+
+        class Browser:
+            def read(self, url, kind):
+                if kind == 'detail':
+                    return pik_detail_page(url.rsplit('/', 1)[-1])
+                if url.endswith('page=1'):
+                    raise test.dom_timeout()
+                page = pik_search_page(int(url.rsplit('=', 1)[-1]), ids=(f'{url[-1]}000001',))
+                page['url'] = url
+                return page
+
+        report = sync(self.db, self.store, Browser(), search_pages=3, detail_checks=2, now=self.now,
+                      sleep=self.sleep)
+        self.assertEqual(([1], 2, 2), (report['skipped_pages'], report['detail_attempted'],
+                                       report['details_completed']))
 
     def test_refusal_is_never_retried(self):
         report, browser = self.run_sync([WebsiteBlocked('Website access was refused')])
@@ -208,7 +235,7 @@ class PageOneRetryTests(unittest.TestCase):
                          (browser.restarts, len(browser.calls), report['status'], report['stopped_reason']))
         self.assertEqual('WebsiteBlocked', report['failures'][0]['exception'])
 
-    def test_parser_rejection_and_later_pages_are_not_retried(self):
+    def test_parser_rejection_is_not_retried_and_a_later_page_timeout_is(self):
         report, browser = self.run_sync([WebsiteReadError('Search filters changed during navigation')])
         self.assertEqual((0, 1, 'failed'), (browser.restarts, len(browser.calls), report['status']))
 
@@ -233,8 +260,9 @@ class PageOneRetryTests(unittest.TestCase):
         browser = Page2Fails()
         report = sync(self.db, self.store, browser, search_pages=3, detail_checks=0, now=self.now, sleep=self.sleep,
                       page_order='forward')
-        self.assertEqual((0, 2, 'partial'), (browser.restarts, len(browser.calls), report['status']))
-        self.assertEqual(2, report['failures'][0]['page'])
+        self.assertEqual((2, 4, 'partial'), (browser.restarts, len(browser.calls), report['status']))
+        self.assertEqual([2, 2], [f['page'] for f in report['failures'][:2]])
+        self.assertEqual(3, int(browser.calls[-1].rsplit('=', 1)[-1]))  # page 3 is still read
 
     def test_retry_allowance_is_search_only_and_single(self):
         for _ in range(3):
