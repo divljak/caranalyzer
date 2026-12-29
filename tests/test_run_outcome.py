@@ -64,6 +64,14 @@ class PanelProblemTests(unittest.TestCase):
                 ('too_many_model_failures', {'status': 'partial', 'observed': 31, 'failures': self.failures(4)})):
             self.assertEqual(expected, panel_problem(panel), panel)
 
+    def test_any_unread_tracked_model_is_a_problem_when_coverage_is_recorded(self):
+        missing = {'tracked': 35, 'read': 34, 'missing': ['vw-golf']}
+        for panel in ({'status': 'completed', 'observed': 34, 'coverage': missing},
+                      {'status': 'completed', 'observed': 34, 'stopped_reason': 'daily_cap', 'coverage': missing},
+                      {'status': 'skipped', 'stopped_reason': 'nothing_owed', 'coverage': missing}):
+            self.assertEqual('incomplete_coverage', panel_problem(panel), panel)
+        self.assertIsNone(panel_problem({'status': 'completed', 'coverage': {'tracked': 35, 'read': 35, 'missing': []}}))
+
     def test_panel_is_read_from_the_stored_run_report(self):
         run = {'report': json.dumps({'market_panel': {'status': 'running'}})}
         self.assertEqual({'status': 'running'}, panel_report(run))

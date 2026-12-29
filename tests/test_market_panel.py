@@ -17,7 +17,7 @@ from database.market_panel import (DEFAULT_CONFIG, ConfigError, ListingSpecs, Ma
 from database.models import Base, CarListing
 from database.website_tracking import ListingDisappearance, SourcePaused, WebsiteBudget
 from run_market_panel import collect_panel, rotated
-from scrapers.olx_website_collector import WebsiteBlocked, WebsiteReadError
+from scrapers.olx_website_collector import WebsiteBlocked, WebsiteReadError, WebsiteDOMTimeout
 
 GOLF = {'brand': '89', 'brands': '89', 'models': '1599'}
 PASSAT = {'brand': '89', 'brands': '89', 'models': '1601'}
@@ -48,6 +48,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(35, len(config.models))
         self.assertLessEqual(b.feed_search_pages + 1 + b.detail_checks + b.panel_searches, b.daily_request_cap)
         self.assertLessEqual(b.daily_request_cap, 60)
+        self.assertEqual((35, 5), (b.panel_searches, b.panel_retries))  # one read each + the retry reserve
         self.assertGreaterEqual(b.delay_seconds, 15)
         self.assertEqual(len({m.key for m in config.models}), len(config.models))
         golf = config.by_key()['vw-golf']
@@ -61,7 +62,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(['audi-a4'], parse_config(config_data()).missing_olx_params())
 
     def test_ceilings_cannot_be_raised_by_the_file(self):
-        for budget in ({'daily_request_cap': 61}, {'panel_searches': 41}, {'delay_seconds': 5},
+        for budget in ({'daily_request_cap': 61}, {'panel_searches': 41}, {'panel_retries': 6},
+                       {'delay_seconds': 5},
                        {'detail_checks': 21}, {'feed_search_pages': 4}, {'daily_request_cap': 24}):
             with self.assertRaises(ConfigError, msg=budget):
                 parse_config(config_data(**budget))
@@ -277,6 +279,62 @@ class PanelRunTests(unittest.TestCase):
                                run_id=self.run_id, now=self.now, sleep=lambda s: None)
         self.assertEqual(('partial', 'consecutive_failures', 3), (report['status'], report['stopped_reason'],
                                                                     len(self.visits)))
+
+    def flaky(self, timeouts):
+        """A browser whose read of a model URL times out the given number of times."""
+        test, left = self, dict(timeouts)
+
+        class Browser:
+            restarts = 0
+
+            def read(self, url, kind):
+                test.visits.append((url, kind))
+                if left.get(url, 0):
+                    left[url] -= 1
+                    raise WebsiteDOMTimeout('slow')
+                return deepcopy(test.pages[url])
+
+            def restart(self):
+                Browser.restarts += 1
+        return Browser()
+
+    def test_a_timed_out_model_is_retried_once_after_a_pause(self):
+        browser = self.flaky({panel_search_url(GOLF): 1})
+        report = self.run_day(['800001'], browser=browser, config=parse_config(config_data(panel_retries=5)))
+        self.assertEqual(('completed', 2, 1, []), (report['status'], report['observed'], report['retries'],
+                                                   report['failures']))
+        self.assertEqual((3, 1), (len(self.visits), browser.restarts))
+        self.assertIn(60, self.sleeps)
+        with self.sessions() as s:
+            self.assertEqual(3, s.get(MarketPanelBudget, self.clock.date()).panel_visits)  # the retry is counted
+
+    def test_a_model_that_times_out_twice_is_skipped_and_the_next_one_is_read(self):
+        report = self.run_day(['800001'], browser=self.flaky({panel_search_url(GOLF): 9}),
+                              config=parse_config(config_data(panel_retries=5)))
+        self.assertEqual(('partial', 1, 1), (report['status'], report['observed'], report['retries']))
+        self.assertEqual([('vw-golf', 'dom_timeout', 2)],
+                         [(f['model_key'], f['reason'], f['attempts']) for f in report['failures']])
+        self.assertEqual(['vw-passat'], [m['model_key'] for m in report['models']])
+
+    def test_retries_take_only_half_of_the_spare_visits_and_never_a_first_read(self):
+        models = [{'key': f'm-{i}', 'make': 'VW', 'model': f'M{i}', 'olx_params': {'models': str(i)}} for i in range(8)]
+        config = parse_config(config_data(models, panel_searches=8, panel_retries=3))
+        self.pages = {panel_search_url({'models': str(i)}):
+                      model_page({'models': str(i)}, [f'70000{i}'], 10) for i in range(8)}
+        order = [m.olx_params for m in rotated(config.models, self.clock.date())]
+        browser = self.flaky({panel_search_url(order[i]): 9 for i in (0, 2, 4, 6)})
+        report = collect_panel(self.db, self.store, browser, config, run_id=self.run_id, now=self.now,
+                               sleep=self.sleeps.append)
+        # 3 spare visits -> 2 retries here, 1 is left for the fallback; every model still gets its first read.
+        self.assertEqual((8, 2, 4, 10), (report['attempted'], report['retries'], report['observed'], len(self.visits)))
+
+    def test_parse_errors_and_refusals_are_not_retried(self):
+        config = parse_config(config_data(panel_retries=5))
+        report = self.run_day(['800001'], browser=self.browser(failing=WebsiteReadError('not ready')), config=config)
+        self.assertEqual((0, 2), (report['retries'], len(self.visits)))
+        self.visits.clear()
+        report = self.run_day(['800001'], browser=self.browser(failing=WebsiteBlocked('refused')), config=config)
+        self.assertEqual(('paused', 0, 1), (report['status'], report['retries'], len(self.visits)))
 
     def test_panel_budget_and_daily_cap_are_hard_limits(self):
         config = parse_config(config_data(panel_searches=1))

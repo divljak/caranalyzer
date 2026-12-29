@@ -4,8 +4,10 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 from selenium.common.exceptions import TimeoutException, WebDriverException
+from urllib3.exceptions import ReadTimeoutError
 from scrapers.olx_website_collector import (
-    WebsiteBlocked, WebsiteBrowser, WebsiteDOMTimeout, WebsiteReadError, parse_detail)
+    WebsiteBlocked, WebsiteBrowser, WebsiteDOMTimeout, WebsiteReadError, driver_hung, parse_detail,
+    recover)
 from tests.test_website_sync import detail_page, absent_page, search_page
 
 
@@ -26,6 +28,27 @@ class NavigationTests(unittest.TestCase):
         browser.driver.get_log.return_value = []
         browser.driver.execute_async_script.side_effect = pages
         return browser
+
+    def test_a_hung_driver_is_reported_as_a_page_timeout_and_restarted(self):
+        # A hung renderer makes chromedriver time out: a urllib3 error, not a WebDriverException.
+        for error in (ReadTimeoutError(None, 'http://127.0.0.1', 'read timed out'), TimeoutError(),
+                      ConnectionRefusedError()):
+            browser = self.browser([])
+            browser.driver.get.side_effect = error
+            with self.assertRaises(WebsiteDOMTimeout) as caught:
+                browser.read(detail_page()['url'], 'detail')
+            self.assertTrue(driver_hung(caught.exception))
+            self.assertEqual(type(error).__name__, caught.exception.diagnostics['transport_error'])
+        self.assertFalse(driver_hung(WebsiteDOMTimeout('slow page')))
+
+    def test_a_failed_restart_is_retried_by_the_next_read(self):
+        browser = self.browser([])
+        browser.driver = None
+        with patch.object(browser, '__enter__', side_effect=WebDriverException('no chrome')) as start:
+            recover(Mock(restart=Mock(side_effect=WebDriverException())))  # swallowed
+            with self.assertRaises(WebDriverException):
+                browser.read(detail_page()['url'], 'detail')
+            start.assert_called_once()
 
     def test_navigation_timeout_can_use_ready_dom_without_another_visit(self):
         page = detail_page()

@@ -352,10 +352,12 @@ class PriorityWebsiteStore(WebsiteStore):
         return super().start_run(*args, **kwargs)
 
     def candidates(self, now, limit, excluded=()):
+        previous = self.last_priority_plan  # set when this run already planned checks (top-up)
         with self.sessions() as session:
-            self.last_priority_plan = database_plan(session.connection(), now, 20,
-                                                    excluded=excluded, max_selected=limit)
-        return self.last_priority_plan['selected_ids']
+            plan = database_plan(session.connection(), now, 20, excluded=excluded, max_selected=limit)
+        self.last_priority_plan = plan if previous is None else {
+            **plan, **{key: previous[key] + plan[key] for key in ('selected', 'selected_ids')}}
+        return plan['selected_ids']
 
     def finish_run(self, run_id, now, report):
         if self.last_priority_plan is not None:

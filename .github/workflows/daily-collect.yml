@@ -159,6 +159,12 @@ jobs:
               print(f"| market_panel | {m.get('status')} ({m.get('stopped_reason')}) |")
               print(f"| panel models read / failed | {m.get('observed')} / {len(m.get('failures') or [])} |")
               print(f"| panel ads skipped | {len(m.get('skipped_listings') or [])} |")
+              v = m.get("coverage") or {}
+              print(f"| tracked models read today | {v.get('read')} of {v.get('tracked')} |")
+              print(f"| panel retries | {m.get('retries')} |")
+              if v.get("missing"):
+                  print(f"| models missing today | {', '.join(v['missing'])} |")
+          print(f"| feed pages skipped | {c.get('skipped_pages')} |")
           for f in c.get("failures") or []:
               keep = {k: f.get(k) for k in ("phase", "page", "attempt", "exception", "navigation_ms", "dom_ms",
                                             "document_status", "ready_state", "title", "final_url", "parser_reason",

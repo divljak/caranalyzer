@@ -1,5 +1,6 @@
 """Fail-closed connections, overlap/lost-lock handling, honest errors and backups."""
 from contextlib import contextmanager
+import functools
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from database.collector_connection import credential_url, LockedSession
+from database.collection_priority import PriorityWebsiteStore
+from database.website_tracking import WebsiteStore
 from database.models import get_database_url, create_tables
+import database.market_panel
+from database.run_outcome import panel_problem
 from scripts.direct_collector import preflight, pinned_collection
 from scripts.backup_supabase import backup
 from scripts.verify_delivery_backup import verify
@@ -97,7 +102,7 @@ class MarketPanelSwitchTests(unittest.TestCase):
         self.assertEqual('completed', result['status'])
         self.assertEqual((7, {'status': 'completed'}), store.attach_panel_report.call_args.args)
 
-    def run_main(self, panel):
+    def run_main(self, panel, unread=0):
         """main() with a healthy feed and the given panel outcome; no database, browser or network."""
         import database.db_manager
         import database.market_panel
@@ -108,6 +113,10 @@ class MarketPanelSwitchTests(unittest.TestCase):
         store = MagicMock(last_run_id=7)
         store.budget.return_value = {'pause_until': None, 'search_used': 0, 'detail_used': 0}
         store.completed_run_today.return_value = True
+        store.coverage.return_value = {}
+        keys = [m.key for m in database.market_panel.load_config().models]
+        store.observed_models.return_value = set(keys[unread:])
+        store.panel_used.return_value = store.requests_used.return_value = 35
 
         @contextmanager
         def pinned(db, s):
@@ -134,6 +143,7 @@ class MarketPanelSwitchTests(unittest.TestCase):
         healthy = {'status': 'completed', 'observed': 35, 'failures': [], 'models': [],
                    'skipped_listings': [{'model_key': 'vw-golf', 'listing_id': '1', 'reason': 'DataError'}]}
         self.assertEqual(0, self.run_main(healthy))
+        self.assertEqual(1, self.run_main(dict(healthy), unread=4))  # 31 of 35 is not a finished day
         for panel in ({'status': 'failed', 'stopped_reason': 'OperationalError'},
                       {'status': 'partial', 'stopped_reason': 'consecutive_failures', 'observed': 5},
                       {'status': 'paused', 'stopped_reason': 'source_refusal'},
@@ -149,3 +159,127 @@ class MarketPanelSwitchTests(unittest.TestCase):
                 module.main(['--credentials', 'x', '--backup-credentials', 'y', '--state-dir', d])
             result = json.loads((Path(d) / 'latest-direct-attempt.json').read_text())
         self.assertFalse(result['market_panel_enabled'])
+
+
+class MorningAndFallbackTests(unittest.TestCase):
+    """Fake browser and clock-free spacing; backups and the advisory lock are stubbed. No network."""
+    def setUp(self):
+        from database.db_manager import DatabaseManager
+        from database.models import Base
+        import database.market_panel  # registers the panel tables
+        self.engine = create_engine('sqlite:///:memory:')
+        self.addCleanup(self.engine.dispose)
+        Base.metadata.create_all(self.engine)
+        self.db = DatabaseManager.__new__(DatabaseManager)
+        self.db.engine, self.db.SessionLocal = self.engine, sessionmaker(bind=self.engine)
+        config = database.market_panel.load_config()
+        self.config = config
+        self.urls = {database.market_panel.panel_search_url(m.olx_params): (i, m) for i, m in enumerate(config.models)}
+        # The priority queue's SQL is PostgreSQL-only; the base queue reserves the same visits.
+        queue = patch.object(PriorityWebsiteStore, 'candidates', WebsiteStore.candidates)
+        queue.start()
+        self.addCleanup(queue.stop)
+
+    def run_collector(self, slow_reads=()):
+        """slow_reads: which distinct panel models (by order of first visit) time out on every visit."""
+        import database.db_manager
+        import market_labels
+        import run_market_panel
+        import run_website_sync
+        import scrapers.olx_website_collector as browser_module
+        import scripts.direct_collector as module
+        from tests.test_market_panel import model_page
+        from tests.test_website_sync import detail_page, search_page
+        visits, order, urls = [], [], self.urls
+
+        class Browser:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def restart(self):
+                pass
+
+            def read(self, url, kind):
+                visits.append((url, kind))
+                if kind == 'detail':
+                    return detail_page(url.rsplit('/', 1)[-1])
+                if url in urls:
+                    index, model = urls[url]
+                    if url not in order:
+                        order.append(url)
+                    if order.index(url) in slow_reads:
+                        raise browser_module.WebsiteDOMTimeout('slow')
+                    return model_page(model.olx_params, [str(800000 + index * 10 + n) for n in range(3)], 100)
+                page = int(url.rsplit('page=', 1)[-1])
+                return search_page(page, ids=tuple(str(700000 + page * 10 + n) for n in range(5)))
+
+        @contextmanager
+        def pinned(db, store):
+            yield MagicMock()
+        no_wait = lambda function: functools.partial(function, sleep=lambda seconds: None)
+        with patch.object(module, 'preflight', return_value={}), patch.object(module, 'private_engine'), \
+             patch.object(module, 'backup', return_value={}), patch.object(module, 'pinned_collection', pinned), \
+             patch.object(database.db_manager, 'db_manager', self.db), \
+             patch.object(run_website_sync, 'sync', no_wait(run_website_sync.sync)), \
+             patch.object(run_website_sync, 'top_up_details', no_wait(run_website_sync.top_up_details)), \
+             patch.object(run_market_panel, 'collect_panel', no_wait(run_market_panel.collect_panel)), \
+             patch.object(browser_module, 'WebsiteBrowser', Browser), patch.object(market_labels, 'refresh_labels'), \
+             patch.dict(os.environ), tempfile.TemporaryDirectory() as d:
+            with patch('builtins.print'):
+                status = module.main(['--credentials', 'x', '--backup-credentials', 'y', '--state-dir', d,
+                                      '--market-panel'])
+            result = json.loads((Path(d) / 'latest-direct-attempt.json').read_text())
+        self.assertNotIn('failure_class', result)
+        self.assertNotIn('detail_top_up_error', result)
+        return status, result, visits
+
+    def used(self):
+        """(feed pages, ad pages, panel searches) counted today."""
+        from database.market_panel import MarketPanelStore
+        from run_website_sync import utcnow
+        store = MarketPanelStore(self.engine)
+        budget = store.budget(utcnow())
+        return budget['search_used'], budget['detail_used'], store.panel_used(utcnow())
+
+    def panel_reads(self, visits):
+        return [url for url, _ in visits if url in self.urls]
+
+    def stored_coverage(self):
+        with self.engine.connect() as c:
+            row = c.execute(text('SELECT report FROM website_collection_runs ORDER BY id DESC LIMIT 1')).scalar()
+        return json.loads(row)['market_panel']['coverage']
+
+    def test_a_healthy_day_keeps_all_twenty_ad_checks(self):
+        status, result, _ = self.run_collector()
+        self.assertEqual(0, status)
+        self.assertEqual((3, 20, 35), self.used())  # 16 first, the 4 held back afterwards
+        self.assertEqual({'tracked': 35, 'read': 35, 'missing': []}, self.stored_coverage())
+        self.assertEqual(20, result['collection']['detail_attempted'])
+
+    def test_the_fallback_reads_the_missed_models_within_the_daily_budget(self):
+        status, result, visits = self.run_collector(slow_reads={2, 9})
+        self.assertEqual(1, status)  # 33 of 35: red, so the schedule fallback runs
+        self.assertEqual((2, 'incomplete_coverage'), (result['market_panel']['retries'],
+                                                      panel_problem(result['market_panel'])))
+        missing = self.stored_coverage()['missing']
+        self.assertEqual(2, len(missing))
+        self.assertEqual((3, 18, 37), self.used())  # two ad checks still held for the two models
+
+        status, result, visits = self.run_collector()
+        self.assertEqual(0, status)
+        self.assertEqual(sorted(missing), sorted(self.urls[url][1].key for url in self.panel_reads(visits)))
+        self.assertEqual({'tracked': 35, 'read': 35, 'missing': []}, self.stored_coverage())
+        self.assertEqual((3, 18, 39), self.used())
+        self.assertLessEqual(sum(self.used()), 60)
+
+    def test_the_fallback_stops_at_the_budget_and_still_reports_what_is_missing(self):
+        status, _, _ = self.run_collector(slow_reads={2, 9, 17, 25})
+        self.assertEqual((1, (3, 17, 38)), (status, self.used()))  # 3 retries, 2 visits left for the fallback
+        status, result, visits = self.run_collector()
+        self.assertEqual((1, 2), (status, len(self.panel_reads(visits))))
+        self.assertEqual((33, 2), (self.stored_coverage()['read'], len(self.stored_coverage()['missing'])))
+        self.assertEqual(40, self.used()[2])
+        self.assertLessEqual(sum(self.used()), 60)

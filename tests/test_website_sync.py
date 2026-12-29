@@ -10,8 +10,8 @@ from sqlalchemy.orm import sessionmaker
 
 from database.db_manager import DatabaseManager
 from database.models import Base, CarListing, ListingSnapshot, ScrapingLog
-from database.website_tracking import BudgetExhausted, SourcePaused, WebsiteListingState, WebsiteListingCheck, WebsiteStore
-from run_website_sync import parse_args, sync
+from database.website_tracking import BudgetExhausted, SourcePaused, WebsiteListingState, WebsiteRun, WebsiteListingCheck, WebsiteStore
+from run_website_sync import parse_args, sync, top_up_details
 from scrapers.olx_website_collector import WebsiteBlocked, WebsiteReadError, parse_detail, parse_search, search_url
 
 
@@ -377,6 +377,30 @@ class StoreAndRunTests(unittest.TestCase):
         report = sync(self.db, self.store, browser, search_pages=3, detail_checks=0, now=self.now, sleep=self.sleep)
         self.assertEqual((1, 'completed', 1), (report['search_retries'], report['status'], report['discovery_complete']))
         self.assertEqual([3, 3, 2, 1], [int(u.rsplit('page=', 1)[-1]) for u in browser.calls])
+
+    def test_held_back_ad_checks_are_added_to_the_same_run(self):
+        for lid in ('101', '102', '103'):
+            self.seed(lid)
+        read = lambda url, kind: (search_page(ids=('79589391',)) if kind == 'search'
+                                  else detail_page(url.rsplit('/', 1)[-1]))
+        report, calls = self.run_browser(read, detail_checks=1)
+
+        class Browser:
+            def read(_, url, kind):
+                return read(url, kind)
+        run_id = max(r.id for r in self.sessions().query(WebsiteRun))
+        top_up_details(self.db, self.store, Browser(), report, run_id, detail_checks=3, now=self.now, sleep=self.sleep)
+        self.assertEqual((3, 3, 'completed'), (report['detail_attempted'], report['details_completed'], report['status']))
+        self.assertEqual(3, self.store.budget(self.clock)['detail_used'])
+        with self.sessions() as s:
+            row = s.get(WebsiteRun, run_id)
+            self.assertEqual((3, 3), (row.detail_attempted, row.details_completed))
+
+    def test_no_top_up_after_the_run_stopped_its_own_checks(self):
+        for reason in ('source_refusal', 'persistent_pause', 'Two consecutive detail failures; stopping without retries'):
+            report = {'status': 'partial', 'stopped_reason': reason}
+            self.assertIs(report, top_up_details(self.db, self.store, None, report, self.run, detail_checks=20))
+        self.assertEqual(0, self.store.budget(self.clock)['detail_used'])
 
     def test_a_run_limited_only_by_the_page_budget_exits_successfully(self):
         from database.run_outcome import classify, exit_code

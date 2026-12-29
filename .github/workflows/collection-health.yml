@@ -2,7 +2,8 @@ name: Collection health check
 
 # Safety net for the daily collection. Runs once a day after the VPS trigger (08:15 Sarajevo) and
 # the 09:40 UTC fallback should both be done, and alerts Telegram if no real (non-verify) daily
-# collection succeeded in the last 26 hours. One scheduled run per day = at most one alert a day.
+# collection succeeded in the last 26 hours, or if any tracked model (config/tracked_models.json) was
+# not read today, read from today's diagnostics artifacts. One scheduled run per day = at most one alert.
 # Needs the GitHub secrets TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (same values the bot uses).
 
 on:
@@ -28,7 +29,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Python tests
         run: python3 -m unittest tests.test_collection_alert
-      - name: Alert if no recent successful collection
+      - name: Alert if no recent successful collection or coverage is partial
         env:
           GH_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
