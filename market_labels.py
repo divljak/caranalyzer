@@ -29,6 +29,28 @@ SUV_MODELS = {
     'Porsche': {'Cayenne','Macan'}, 'Cupra': {'Formentor','Ateca','Terramar'},
 }
 
+# Per-engine model labels ("C 220", "320d") and the family the market panel tracks them under.
+FAMILY_RULES = [
+    ('Mercedes-Benz', re.compile(r'^C\s?\d{3}', re.I), 'C-Klasa'),
+    ('Mercedes-Benz', re.compile(r'^E\s?\d{3}', re.I), 'E-Klasa'),
+    ('Mercedes-Benz', re.compile(r'^A\s?\d{3}', re.I), 'A-Klasa'),
+    ('Mercedes-Benz', re.compile(r'^B\s?\d{3}', re.I), 'B-Klasa'),
+    ('Mercedes-Benz', re.compile(r'^S\s?\d{3}', re.I), 'S-Klasa'),
+    ('BMW', re.compile(r'^1\d{2}[a-z]?$', re.I), 'Serija 1'),
+    ('BMW', re.compile(r'^3\d{2}[a-z]?$', re.I), 'Serija 3'),
+    ('BMW', re.compile(r'^5\d{2}[a-z]?$', re.I), 'Serija 5'),
+    ('Volvo', re.compile(r'^XC\s?60$', re.I), 'XC60'),
+    ('Volvo', re.compile(r'^XC\s?90$', re.I), 'XC90'),
+]
+
+
+def family(make, model):
+    for rule_make, pattern, name in FAMILY_RULES:
+        if make == rule_make and pattern.search(model or ''):
+            return name
+    return model
+
+
 def normalize_label(title, raw_make, raw_model):
     title = ' '.join((title or '').split())
     # Trust a recognized existing make first, otherwise only an early title match.

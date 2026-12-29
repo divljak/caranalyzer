@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ChevronDown, ExternalLink, Search } from "lucide-react";
 import {
   CartesianGrid,
@@ -25,6 +25,8 @@ import {
   GONE_BASIS_TEXT,
   dateBs,
   days,
+  exactYearHref,
+  findModel,
   km,
   kms,
   n0,
@@ -68,6 +70,12 @@ export default function ModelCheck() {
     retry: false,
   });
   const d = lookup.data;
+  // ?marka=&model=&godina= (the Telegram digest): open the matching model's check.
+  const marka = params.get("marka") ?? "";
+  const modelName = params.get("model") ?? "";
+  const linked = !modelKey && Boolean(marka && modelName);
+  const match = linked ? findModel(models.data?.models ?? [], marka, modelName) : undefined;
+  if (match) return <Navigate to={exactYearHref(match.key, params.get("godina"))} replace />;
   return (
     <>
       <PanelHeader
@@ -93,9 +101,17 @@ export default function ModelCheck() {
         models={models.data?.models ?? []}
         engines={d?.engines ?? []}
       />
-      {!modelKey && (
+      {!modelKey && !linked && (
         <StateCard title="Izaberi model">
           <p>Izaberi jedan od praćenih modela i po želji godište, motor i najviše kilometara.</p>
+        </StateCard>
+      )}
+      {linked && <QueryState query={models} label="praćene modele" />}
+      {linked && models.data && (
+        <StateCard title="Ovaj model se ne prati">
+          <p>
+            {marka} {modelName} nije među praćenim modelima, pa za njega nema provjere. Izaberi drugi model.
+          </p>
         </StateCard>
       )}
       {modelKey && <QueryState query={lookup} label="model" />}
@@ -133,7 +149,10 @@ function CheckFilters({
   ];
   const counts = new Map(engines.map((e) => [e.engine, e.n]));
   const thisYear = new Date().getFullYear();
-  const years = Array.from({ length: thisYear - 1995 + 1 }, (_, i) => thisYear - i);
+  // A linked or typed year outside the usual list must still show as selected.
+  const newest = Math.max(thisYear, filters.year_min ?? thisYear, filters.year_max ?? thisYear);
+  const oldest = Math.min(1995, filters.year_min ?? 1995, filters.year_max ?? 1995);
+  const years = Array.from({ length: newest - oldest + 1 }, (_, i) => newest - i);
   const invalid =
     draft.year_min !== "" && draft.year_max !== "" && Number(draft.year_min) > Number(draft.year_max);
   const makes = [...new Set(models.map((m) => m.make))];

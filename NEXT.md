@@ -102,7 +102,7 @@ login `t.me` (id 3166033). Copy it from there. Do not invent a new bot.
 | `DATABASE_URL` | Existing restricted app role, Supabase transaction pooler, port 6543, TLS. Not the collector role and not a service-role key. |
 | `CRON_SECRET` | 16+ random characters. Vercel sends it as `Authorization: Bearer`. `TELEGRAM_CRON_SECRET` is accepted if `CRON_SECRET` is unset. |
 | `TELEGRAM_DIGEST_SEND` | Leave unset until the dry render looks right. Then set `1`. |
-| `TELEGRAM_MARKET_URL` | Optional HTTPS origin or `/market` URL for the three buttons. |
+| `TELEGRAM_MARKET_URL` | Optional HTTPS origin or `/market` URL for the buttons and the digest's dashboard links. |
 | `TELEGRAM_DIGEST_LEDGER` | Optional file path for the one-send-per-day claim. On Vercel the default is process memory, so a cold start can repeat a send. Set a durable file only on a long-lived host, or accept one retry risk until a durable claim exists. Do not add a table or change grants for this scaffold. |
 
 Webhook-only variables stay as in `docs/TELEGRAM_BOT.md` (`TELEGRAM_WEBHOOK_SECRET`,

@@ -264,6 +264,21 @@ export const TREND_TEXT = { up: "raste", down: "pada", flat: "stabilno" } as con
 export const groupName = (g: Pick<Group, "label" | "band" | "engine">) =>
   [g.label, g.band, g.engine].filter(Boolean).join(" · ");
 
+// "Škoda" = "skoda", "Mercedes-Benz" = "mercedes benz", "C-Klasa" = "cklasa".
+const fold = (v: string) =>
+  v.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** The tracked model a ?marka=&model= link asks for, if we track it. */
+export const findModel = (models: PanelModel[], make: string, model: string) =>
+  models.find((m) => fold(m.make) === fold(make) && fold(m.model) === fold(model));
+
+/** `?godina=2016` in a link means exactly that year. */
+export const exactYearHref = (key: string, godina: string | null) => {
+  const year = Number(godina);
+  const exact = Number.isInteger(year) && year >= 1950 && year <= 2100;
+  return checkHref({ model_key: key, year_from: exact ? year : null, year_to: exact ? year : null, engine: null });
+};
+
 export const checkHref = (g: Pick<Group, "model_key" | "year_from" | "year_to" | "engine">) => {
   const p = new URLSearchParams();
   if (g.year_from) p.set("year_min", String(g.year_from));
