@@ -176,7 +176,7 @@ class DashboardGateTests(unittest.TestCase):
             cookie = ok.headers['set-cookie']
             self.assertIn('HttpOnly', cookie)
             self.assertIn('Secure', cookie)
-            self.assertIn('SameSite=strict', cookie)
+            self.assertIn('SameSite=lax', cookie)
             self.assertNotIn(KEY, cookie)
             self.assertEqual(200, client.get('/api/panel/overview').status_code)
             self.assertEqual('dashboard', client.get('/api/panel/models').json()['access'])
@@ -184,6 +184,32 @@ class DashboardGateTests(unittest.TestCase):
             for path in ['/', '/market', '/following', '/api/overview', '/api/search', '/api/candidates', '/docs']:
                 self.assertEqual(503, client.get(path).status_code, path)
             self.assertEqual(503, client.post('/api/compare', json={}, headers=headers).status_code)
+
+    def login(self, client):
+        response = client.post('/api/dashboard-access', json={'key': KEY}, headers={'origin': 'https://testserver'})
+        self.assertEqual(200, response.status_code, response.text)
+        return response.json()['next']
+
+    def test_a_deep_link_is_opened_after_signing_in(self):
+        link = '/provjeri?marka=%C5%A0koda&model=Octavia&godina=2018'
+        patches = self.run_hosted({'VERCEL_ENV': 'production', dealer_api.DASHBOARD_KEY_ENV: KEY})
+        with patches[0], patches[1], patches[2], patches[3], self.client() as client:
+            self.assertIn('protected preview', client.get(link).text)  # not a browser
+            gate = client.get(link, headers={'accept': 'text/html,*/*'})
+            self.assertEqual(503, gate.status_code)
+            self.assertIn('text/html', gate.headers['content-type'])
+            self.assertEqual('no-store', gate.headers['cache-control'])
+            self.assertNotIn(KEY, gate.text)
+            self.assertEqual(link, self.login(client))
+            self.assertIsNone(self.login(client))  # used once
+
+    def test_only_dashboard_pages_are_remembered(self):
+        patches = self.run_hosted({'VERCEL_ENV': 'production', dealer_api.DASHBOARD_KEY_ENV: KEY})
+        with patches[0], patches[1], patches[2], patches[3], self.client() as client:
+            for value in ('https%3A%2F%2Fevil.example', '%2F%2Fevil.example', '%2Fapi%2Foverview', 'brzo'):
+                client.cookies.clear()
+                client.cookies.set(dealer_api.DASHBOARD_NEXT_COOKIE, value)
+                self.assertIsNone(self.login(client), value)
 
     def test_forged_cookie_is_rejected(self):
         patches = self.run_hosted({'VERCEL_ENV': 'production', dealer_api.DASHBOARD_KEY_ENV: KEY})

@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote, unquote
 import logging
 import threading
 import time
@@ -97,19 +98,29 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosted_hosts() if HOSTED
 # browser that opened /pristup#<key> once read the two dashboard pages and /api/panel/* there.
 # The key travels in the URL fragment, which browsers never send, so it is not in request logs;
 # the page posts it once and gets an HttpOnly cookie that is an HMAC of the key, not the key.
+# A dashboard page opened without that cookie (a "Provjeri" link in the digest) is remembered for
+# half an hour, and the same browser lands on it after opening the access link. The cookie is
+# SameSite=Lax so that a link tapped on another site still carries it (every page is read-only).
 DASHBOARD_KEY_ENV = 'DASHBOARD_ACCESS_KEY'
 DASHBOARD_COOKIE = 'garaza_dashboard'
 DASHBOARD_COOKIE_DAYS = 90
 DASHBOARD_PAGES = ('/brzo', '/provjeri', '/pregled')
 DASHBOARD_PREFIXES = ('/provjeri/', '/api/panel/', '/assets/')
 DASHBOARD_ACCESS_PATHS = ('/pristup', '/api/dashboard-access')
+DASHBOARD_NEXT_COOKIE = 'garaza_next'
+DASHBOARD_NEXT_SECONDS = 1800
+DASHBOARD_LOGIN_PAGE = """<!doctype html><html lang="bs"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>Garaža</title></head><body style="background:#111;color:#eee;font:16px system-ui;padding:24px">
+<p>Za ovu stranicu treba pristup. Otvori svoj pristupni link u ovom istom pregledniku
+(u roku od 30 minuta) i otvoriće se tražena provjera.</p></body></html>"""
 DASHBOARD_ACCESS_PAGE = """<!doctype html><html lang="bs"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
 <title>Garaža</title></head><body style="background:#111;color:#eee;font:16px system-ui;padding:24px">
 <p id="m">Provjeravam link…</p><script>
 const key = decodeURIComponent(location.hash.slice(1)); history.replaceState(null, '', '/pristup');
 fetch('/api/dashboard-access', {method: 'POST', headers: {'Content-Type': 'application/json'},
-  body: JSON.stringify({key})}).then(r => { if (r.ok) location.replace('/brzo');
+  body: JSON.stringify({key})}).then(async r => { if (r.ok) location.replace((await r.json()).next || '/brzo');
   else document.getElementById('m').textContent = 'Link nije ispravan ili pristup nije uključen.'; });
 </script></body></html>"""
 
@@ -125,6 +136,29 @@ def dashboard_token(key):
 
 def dashboard_path(path):
     return path in DASHBOARD_PAGES or path == '/favicon.ico' or path.startswith(DASHBOARD_PREFIXES)
+
+
+def dashboard_page(path):
+    return path in DASHBOARD_PAGES or path.startswith('/provjeri/')
+
+
+def dashboard_login_page(request):
+    """Still closed (503), but readable: the page without access, remembering which page was asked for."""
+    target = request.url.path + (f'?{request.url.query}' if request.url.query else '')
+    response = HTMLResponse(DASHBOARD_LOGIN_PAGE, status_code=503,
+                            headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+                                     'X-Content-Type-Options': 'nosniff'})
+    response.set_cookie(DASHBOARD_NEXT_COOKIE, quote(target, safe=''), max_age=DASHBOARD_NEXT_SECONDS,
+                        httponly=True, secure=HOSTED, samesite='lax', path='/api/dashboard-access')
+    return response
+
+
+def dashboard_next(request):
+    """The remembered page, only if it is one of our dashboard pages (never another site)."""
+    target = unquote(request.cookies.get(DASHBOARD_NEXT_COOKIE, ''))
+    if not target.startswith('/') or not dashboard_page(target.partition('?')[0]):
+        return None
+    return target
 
 
 def dashboard_allowed(request):
@@ -149,6 +183,9 @@ async def private_requests(request: Request, call_next):
                        request.method == 'GET')
     if HOSTED and os.getenv('VERCEL_ENV') != 'preview' and not telegram_webhook and not telegram_digest:
         if not dashboard_allowed(request):
+            if (dashboard_key() and request.method == 'GET' and dashboard_page(request.url.path)
+                    and 'text/html' in request.headers.get('accept', '')):
+                return dashboard_login_page(request)
             return JSONResponse({'detail': 'This workspace requires a protected preview deployment'}, status_code=503)
         request.state.dashboard_only = True
     if HOSTED and (request.url.path.startswith('/api/candidates') or
@@ -801,13 +838,14 @@ def dashboard_access_page():
 
 
 @app.post('/api/dashboard-access')
-def dashboard_access(body: DashboardAccess):
+def dashboard_access(body: DashboardAccess, request: Request):
     key = dashboard_key()
     if key is None or not hmac.compare_digest(body.key.encode(), key.encode()):
         raise HTTPException(403, 'Invalid link')
-    response = JSONResponse({'ok': True})
+    response = JSONResponse({'ok': True, 'next': dashboard_next(request)})
     response.set_cookie(DASHBOARD_COOKIE, dashboard_token(key), max_age=DASHBOARD_COOKIE_DAYS * 86400,
-                        httponly=True, secure=HOSTED, samesite='strict', path='/')
+                        httponly=True, secure=HOSTED, samesite='lax', path='/')
+    response.delete_cookie(DASHBOARD_NEXT_COOKIE, path='/api/dashboard-access')
     return response
 
 

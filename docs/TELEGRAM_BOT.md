@@ -419,12 +419,18 @@ godina", "up to 10 years old" become "from (current year − N)".
 ## Morning digest layout
 
 The digest is Telegram HTML: a bold header with the weekday, one status line (**✅ Sve radi** when the latest run
-completed with no errors, **⚠️** only when something is wrong), price drops as linked car names with the new price
-in bold, the old one struck through and the % change, a **🆕 Najzanimljivije novo** section only when a listing first
-seen in the latest run is priced at least 15% under the median of 4+ similar ads (same model and year) with mileage
-at or under theirs, one short italic honesty line, and the collector details in an expandable quote at the bottom.
-Buttons: **📉 Svi padovi** (the 10 largest drops of the last 7 days), **🆕 Novi oglasi**, **🔍 Pretraga**, plus the web
-links when `TELEGRAM_MARKET_URL` is set.
+completed with no errors, **⚠️** only when something is wrong), then only what is new in the last 24 hours:
+
+- **📉** up to 3 asking-price drops, largest first, or one line saying there are none;
+- **🆕** up to 3 ads first seen in the latest run that are at least 15% under the median of 4+ similar ads (same model
+  and year) with mileage at or under theirs. A run older than 24 hours lists none and the digest warns about it.
+
+One short italic honesty line closes it. With `TELEGRAM_MARKET_URL` set (a bare origin, or ending in `/market`), each
+car with a make and model gets a **Provjeri** link (`/provjeri?marka=…&model=…&godina=…`) and the footer links to the
+dashboard. Only tracked models (`config/tracked_models.json`) have a check; others say so on the page. A browser
+without dashboard access is asked to open the access link, then lands on the requested check.
+
+The bot's **📉 Svi padovi** button still lists the 10 largest drops of the last 7 days.
 
 ## Interaction log (optional, proposed table)
 

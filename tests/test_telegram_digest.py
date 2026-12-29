@@ -1,13 +1,14 @@
 """Morning digest renderer, honesty rules, idempotency, and cron auth."""
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
 
 import dealer_api
 from telegram_bot import Html, TelegramAPIError, TelegramConfigurationError, html_to_text
@@ -16,11 +17,8 @@ from telegram_digest import (
     CLEAN_SQL,
     RUN_SQL,
     SEEN_SQL,
-    TREND_SQL,
-    TREND_MIN_ADS,
     DigestConfig,
     FileLedger,
-    HOT_SQL,
     load_digest_evidence,
     MemoryLedger,
     cron_authorized,
@@ -87,7 +85,6 @@ def evidence(**overrides):
                 "observed_at": utc("2026-11-03T09:00:00"),
             },
         ],
-        "hot": {"make": "Volkswagen", "n": 23, "total": 110},
         "first_seen": [
             {
                 "listing_id": "2001",
@@ -133,13 +130,13 @@ class DigestRendererTests(unittest.TestCase):
         self.assertEqual("⚠️ Djelimičan prolaz kolektora · 47 novih oglasa · 5 grešaka"
                          " · cijene orijentaciono (zadnji čist prolaz 1. okt, 19:31)", lines[1])
         self.assertEqual(
-            '📉 Najveći pad (7 dana): <a href="https://olx.ba/artikal/1001">Volkswagen Golf 2016</a> '
+            '📉 <a href="https://olx.ba/artikal/1001">Volkswagen Golf 2016</a> '
             "−700 KM → <b>18.500 KM</b> <s>19.200</s> (−4%)", lines[2])
+        self.assertIn("Škoda Octavia 2018</a> −1.100 KM", lines[3])
         self.assertEqual(
             '🆕 <a href="https://olx.ba/artikal/2001">Audi A4 2015</a>: <b>22.000 KM</b> · '
-            "18% ispod medijana 26.800 KM za 6 sličnih · 160.000 km", lines[3])
-        self.assertIn("16% ispod medijana 19.500 KM za 5 sličnih · 120.000 km", lines[4])
-        self.assertEqual("🔥 Najviše novih: Volkswagen (23 od 110)", lines[5])
+            "18% ispod medijana 26.800 KM za 6 sličnih · 160.000 km", lines[4])
+        self.assertIn("16% ispod medijana 19.500 KM za 5 sličnih · 120.000 km", lines[5])
         self.assertEqual(7, len(lines))
         self.assertTrue(lines[6].startswith("<i>Tražene cijene, ne prodajne."))
         self.assertIn("ne datum objave", lines[6])
@@ -150,47 +147,68 @@ class DigestRendererTests(unittest.TestCase):
         for banned in ("sold", "prodat", "newly posted", "novo objav", "deal", "preporuku", "najbolj"):
             self.assertNotIn(banned, lowered)
 
-    def test_only_the_single_biggest_drop_and_two_standouts_are_shown(self):
-        extra = dict(evidence()["first_seen"][0], listing_id="2003")
-        text = render_digest(evidence(first_seen=evidence()["first_seen"] + [extra]), SARAJEVO)
-        self.assertEqual(1, text.count("📉"))
-        self.assertEqual(2, text.count("🆕"))
-        self.assertNotIn("Škoda", text)
+    def test_at_most_three_drops_and_three_standouts_are_shown(self):
+        cuts = [dict(evidence()["notable_cuts"][0], listing_id=str(n)) for n in range(5)]
+        seen = [dict(evidence()["first_seen"][0], listing_id=str(2000 + n)) for n in range(5)]
+        text = render_digest(evidence(notable_cuts=cuts, first_seen=seen), SARAJEVO)
+        self.assertEqual(3, text.count("📉"))
+        self.assertEqual(3, text.count("🆕"))
 
-    def test_second_standout_shows_with_the_same_thresholds(self):
-        text = render_digest(evidence(), SARAJEVO)
-        self.assertEqual(2, text.count("🆕"))
-        self.assertIn("16% ispod medijana 19.500 KM za 5 sličnih", text)
+    def test_standout_query_keeps_its_thresholds(self):
         sql = " ".join(SEEN_SQL.split())
-        self.assertTrue(sql.endswith("LIMIT 2"))
+        self.assertTrue(sql.endswith("LIMIT 3"))
         self.assertIn("r.price<=0.85*k.med_price AND r.mileage<=k.med_km", sql)
         self.assertIn("HAVING count(*)>=4", sql)
 
-    def test_trend_line_replaces_the_brand_volume_line(self):
-        trend = {"label": "Volkswagen Golf 7", "change_pct": -4, "med_cur": 12400, "n_cur": 23, "n_prev": 19}
-        text = render_digest(evidence(trend=trend), SARAJEVO)
-        self.assertIn("🔥 Volkswagen Golf 7: medijan −4% ove sedmice (12.400 KM, 23 oglasa)", text)
-        self.assertNotIn("Najviše novih", text)
-        self.assertEqual(1, text.count("🔥"))
+    def test_there_is_no_seven_day_or_weekly_trend_line(self):
+        leftovers = {"label": "Volkswagen Golf 7", "change_pct": -4, "med_cur": 12400, "n_cur": 23}
+        for cuts in (evidence()["notable_cuts"], []):
+            text = render_digest(evidence(trend=leftovers, hot={"make": "VW", "n": 9, "total": 20},
+                                          notable_cuts=cuts), SARAJEVO, "https://cars.example")
+            for gone in ("🔥", "sedmic", "7 dana", "Najviše novih"):
+                self.assertNotIn(gone, text)
 
-    def test_trend_line_signs_and_plurals(self):
-        up = {"label": "Audi A4", "change_pct": 6, "med_cur": 21000, "n_cur": 21, "n_prev": 10}
-        text = render_digest(evidence(trend=up), SARAJEVO)
-        self.assertIn("🔥 Audi A4: medijan +6% ove sedmice (21.000 KM, 21 oglas)", text)
+    def test_deep_links_open_the_check_for_make_model_and_exact_year(self):
+        cut = dict(evidence()["notable_cuts"][1], make="Mercedes-Benz", model="C 220", year=2018)
+        seen = dict(evidence()["first_seen"][0], make="Land Rover", model="A&B / <x>", year=None)
+        text = render_digest(evidence(notable_cuts=[cut], first_seen=[seen]), SARAJEVO,
+                             "https://cars.example")
+        # the family the panel tracks, URL-encoded, with & escaped for Telegram HTML
+        self.assertIn('<a href="https://cars.example/provjeri?marka=Mercedes-Benz&amp;model=C-Klasa'
+                      '&amp;godina=2018">Provjeri</a>', text)
+        self.assertIn('href="https://cars.example/provjeri?marka=Land%20Rover&amp;'
+                      'model=A%26B%20%2F%20%3Cx%3E">Provjeri</a>', text)
+        self.assertEqual('📊 <a href="https://cars.example/brzo">Otvori dashboard</a>', text.split("\n")[-1])
+        skoda = render_digest(evidence(), SARAJEVO, "https://cars.example")
+        self.assertIn("marka=%C5%A0koda&amp;model=Octavia&amp;godina=2018", skoda)
 
-    def test_no_trend_falls_back_to_the_brand_volume_line(self):
-        text = render_digest(evidence(trend=None), SARAJEVO)
-        self.assertIn("🔥 Najviše novih: Volkswagen (23 od 110)", text)
-        text = render_digest(evidence(trend=None, hot=None), SARAJEVO)
-        self.assertNotIn("🔥", text)
+    def test_a_market_page_url_still_links_to_the_dashboard_root(self):
+        for url in ("https://cars.example/market", "https://cars.example/market/",
+                    "https://cars.example/", "https://cars.example/brzo?x=1"):
+            text = render_digest(evidence(), SARAJEVO, url)
+            self.assertIn('href="https://cars.example/provjeri?marka=Volkswagen&amp;model=Golf&amp;godina=2016"',
+                          text, url)
+            self.assertIn('href="https://cars.example/brzo"', text, url)
 
-    def test_trend_query_needs_enough_ads_in_both_windows_and_skips_new_cars(self):
-        sql = " ".join(TREND_SQL.split())
-        self.assertGreaterEqual(TREND_MIN_ADS, 10)
-        self.assertIn("n_cur>=CAST(:min_ads AS integer) AND n_prev>=CAST(:min_ads AS integer)", sql)
-        self.assertIn("(c.year IS NULL OR c.mileage IS NULL OR c.year<2025 OR c.mileage>=1000)", sql)
-        self.assertIn("LIMIT 1", sql)
-        self.assertNotIn("sold", sql.lower())
+    def test_no_dashboard_links_without_a_market_url_or_a_model(self):
+        for url in (None, ""):
+            text = render_digest(evidence(), SARAJEVO, url)
+            self.assertNotIn("Provjeri", text)
+            self.assertNotIn("dashboard", text)
+        cut = dict(evidence()["notable_cuts"][0], model=None)
+        text = render_digest(evidence(notable_cuts=[cut], first_seen=[]), SARAJEVO, "https://cars.example")
+        self.assertNotIn("Provjeri", text)
+
+    def test_a_run_older_than_a_day_is_not_reported_as_all_good(self):
+        old = dict(evidence()["run"], status="completed", errors=0,
+                   started_at=utc("2026-11-04T07:17:00"), finished_at=utc("2026-11-04T07:21:00"))
+        text = render_digest(evidence(run=old, clean_at=utc("2026-11-04T07:21:00"), first_seen=[]), SARAJEVO)
+        self.assertEqual("⚠️ Nema prolaza kolektora u zadnja 24h (zadnji 4. nov, 08:21)", text.split("\n")[1])
+        self.assertNotIn("Sve radi", text)
+        failed = dict(old, status="failed", errors=3)
+        lines = render_digest(evidence(run=failed), SARAJEVO).split("\n")
+        self.assertIn("nije uspio", lines[1])
+        self.assertIn("Nema prolaza kolektora u zadnja 24h", lines[2])
 
     def test_warning_line_only_on_anomalies(self):
         clean = evidence(clean_at=utc("2026-11-04T17:31:22"),
@@ -278,27 +296,26 @@ class DigestRendererTests(unittest.TestCase):
         self.assertEqual("✅ Sve radi · 47 novih oglasa · 0 grešaka", text.split("\n")[1])
         self.assertNotIn("⚠️", text)
 
-    def test_missing_standouts_and_hot_are_omitted(self):
-        text = render_digest(evidence(first_seen=[], hot=None), SARAJEVO)
+    def test_missing_standouts_are_omitted(self):
+        text = render_digest(evidence(first_seen=[]), SARAJEVO)
         self.assertNotIn("🆕", text)
-        self.assertNotIn("🔥", text)
-        self.assertIn("📉 Najveći pad", text)
-        self.assertEqual(4, len(text.split("\n")))
+        self.assertEqual(2, text.count("📉"))
+        self.assertEqual(5, len(text.split("\n")))
 
     def test_no_drop_gets_a_short_line(self):
         text = render_digest(evidence(notable_cuts=[], price_drops=0), SARAJEVO)
-        self.assertIn("📉 Nema padova cijena (7 dana)", text)
+        self.assertIn("📉 Nema novih padova cijena (24h)", text.split("\n"))
+        self.assertEqual(1, text.count("📉"))
 
     def test_names_are_escaped_and_the_message_stays_short(self):
         cut = {"listing_id": "9<9", "make": "A&B <script>", "model": "M\"x", "year": 2020,
                "asking_price": 1000, "previous_price": 2000, "observed_at": utc("2026-11-04T09:00:00")}
-        text = render_digest(evidence(notable_cuts=[cut] * 400, price_drops=400,
-                                      hot={"make": "<b>X</b>", "n": 3, "total": 9}), SARAJEVO)
-        self.assertLessEqual(len(text), 1500)
+        text = render_digest(evidence(notable_cuts=[cut] * 400, price_drops=400), SARAJEVO,
+                             "https://cars.example")
+        self.assertLessEqual(len(text), 2500)
         self.assertNotIn("<script>", text)
         self.assertIn("A&amp;B &lt;script&gt; M&quot;x 2020", text)
         self.assertIn('href="https://olx.ba/artikal/9%3C9"', text)
-        self.assertIn("&lt;b&gt;X&lt;/b&gt; (3 od 9)", text)
 
     def test_empty_digest_states_that_nothing_was_observed(self):
         text = render_digest({
@@ -313,20 +330,19 @@ class DigestRendererTests(unittest.TestCase):
             "first_seen": [],
         }, SARAJEVO)
         self.assertIn("⚠️ Nema završenog prolaza kolektora", text)
-        self.assertIn("Nema padova cijena", text)
+        self.assertIn("Nema novih padova cijena", text)
         self.assertNotIn("sold", text.lower())
 
     def test_queries_do_not_infer_sales_or_publish_dates(self):
-        blob = "\n".join((RUN_SQL, CLEAN_SQL, CUTS_SQL, SEEN_SQL, HOT_SQL)).lower()
+        blob = "\n".join((RUN_SQL, CLEAN_SQL, CUTS_SQL, SEEN_SQL)).lower()
         self.assertIn("first_seen_at", blob)
         self.assertIn("asking_price<t.previous_price", blob.replace(" ", ""))
         for banned in ("sold", "published_date", "posted_date"):
             self.assertNotIn(banned, blob)
 
-    def test_standout_query_orders_newest_first_and_limits_to_two(self):
+    def test_standout_query_orders_newest_first(self):
         sql = " ".join(SEEN_SQL.split())
         self.assertIn("ORDER BY r.first_seen_at DESC,discount_pct DESC", sql)
-        self.assertTrue(sql.endswith("LIMIT 2"))
         self.assertIn("r.price<=0.85*k.med_price", sql)
 
     def test_new_cars_are_excluded_from_standouts_and_the_median_pool(self):
@@ -351,27 +367,20 @@ class DigestRendererTests(unittest.TestCase):
         self.assertLess(sql.index("c.mileage IS NOT NULL"), sql.index("NOT (c.year >= 2025"))
         self.assertNotIn("coalesce(c.mileage", sql.lower())
 
-    def test_hot_query_counts_new_ads_per_brand_only(self):
-        sql = " ".join(HOT_SQL.split()).lower()
-        self.assertIn("c.first_seen_at between :started and :finished", sql)
-        self.assertNotIn("missing", sql)
-        self.assertNotIn("is_active", sql)
-
-    def test_load_evidence_runs_hot_query_for_the_latest_run_window(self):
+    def load(self, run, rows=()):
         calls = []
-        started, finished = utc("2026-11-05T07:10:00"), utc("2026-11-05T07:55:00")
 
         class Conn:
             def execute(self, statement, params=None):
-                calls.append((str(statement), params))
+                sql = str(statement)
+                calls.append((sql, params))
+
                 class Rows(list):
                     def first(self):
-                        if "started_at" in str(statement) and "website_collection_runs" in str(statement):
-                            return {"started_at": started, "finished_at": finished, "status": "ok",
-                                    "new_listings": 63}
-                        return None
+                        return run if "website_collection_runs" in sql else None
 
-                return Mock(scalar=Mock(return_value=None), mappings=Mock(return_value=Rows()))
+                found = list(rows) if "t.previous_price" in sql else []
+                return Mock(scalar=Mock(return_value=None), mappings=Mock(return_value=Rows(found)))
 
         class Engine:
             def begin(self):
@@ -380,38 +389,90 @@ class DigestRendererTests(unittest.TestCase):
                 outer.__exit__ = Mock(return_value=False)
                 return outer
 
-        result = load_digest_evidence(Engine(), utc("2026-11-05T08:45:00"))
-        hot_calls = [params for sql, params in calls if "sum(count(*)) over ()" in sql.lower()]
-        self.assertEqual(1, len(hot_calls))
-        self.assertEqual(started, hot_calls[0]["started"])
-        self.assertEqual(finished, hot_calls[0]["finished"])
-        self.assertNotIn("since", hot_calls[0])
-        self.assertIsNone(result["hot"])
+        return load_digest_evidence(Engine(), utc("2026-11-05T08:45:00")), calls
+
+    def test_load_evidence_looks_back_exactly_24_hours(self):
+        started, finished = utc("2026-11-05T07:10:00"), utc("2026-11-05T07:55:00")
+        _result, calls = self.load({"started_at": started, "finished_at": finished, "status": "ok"})
+        cuts = [params for sql, params in calls if "t.previous_price" in sql]
+        self.assertEqual(datetime(2026, 11, 4, 8, 45), cuts[0]["cutoff"])
+        self.assertEqual(datetime(2026, 11, 5, 8, 45), cuts[0]["as_of"])
+        seen = [params for sql, params in calls if "discount_pct" in sql]
+        self.assertEqual([{"started": started, "finished": finished}], seen)
         self.assertTrue(any("statement_timeout" in sql for sql, _ in calls))
 
-    def test_hot_query_is_skipped_without_a_finished_run(self):
-        calls = []
+    def test_standouts_are_not_repeated_from_an_older_run(self):
+        for run in (None, {"started_at": utc("2026-11-04T07:10:00"),
+                           "finished_at": utc("2026-11-04T07:55:00"), "status": "ok"}):
+            result, calls = self.load(run)
+            self.assertFalse(any("discount_pct" in sql for sql, _ in calls))
+            self.assertEqual([], result["first_seen"])
 
-        class Conn:
-            def execute(self, statement, params=None):
-                calls.append((str(statement), params))
-                class Rows(list):
-                    def first(self):
-                        return None
+    def test_a_car_that_dropped_twice_takes_one_place(self):
+        rows = [{"listing_id": listing_id} for listing_id in ("1", "1", "2", "3", "4")]
+        result, _calls = self.load(None, rows)
+        self.assertEqual(["1", "2", "3"], [item["listing_id"] for item in result["notable_cuts"]])
 
-                return Mock(scalar=Mock(return_value=None), mappings=Mock(return_value=Rows()))
 
-        class Engine:
-            def begin(self):
-                outer = Mock()
-                outer.__enter__ = Mock(return_value=Conn())
-                outer.__exit__ = Mock(return_value=False)
-                return outer
+@unittest.skipUnless(os.getenv("DEALER_TEST_DATABASE_URL"), "disposable PostgreSQL URL not supplied")
+class DigestWindowSqlTests(unittest.TestCase):
+    """The 24-hour window against real PostgreSQL, in a throwaway schema."""
 
-        result = load_digest_evidence(Engine(), utc("2026-11-05T08:45:00"))
-        self.assertFalse(any("sum(count(*)) over ()" in sql.lower() for sql, _ in calls))
-        self.assertIsNone(result["hot"])
-        self.assertEqual([], result["first_seen"])
+    SCHEMA = "digest_window_test"
+
+    def setUp(self):
+        url = os.environ["DEALER_TEST_DATABASE_URL"]
+        admin = create_engine(url)
+        with admin.begin() as c:
+            c.execute(text(f"DROP SCHEMA IF EXISTS {self.SCHEMA} CASCADE"))
+            c.execute(text(f"CREATE SCHEMA {self.SCHEMA}"))
+        # A non-UTC session must not move the window: stored times are naive UTC.
+        self.engine = create_engine(url, connect_args={
+            "options": f"-c search_path={self.SCHEMA} -c timezone=Europe/Sarajevo"})
+
+        def drop():
+            self.engine.dispose()
+            with admin.begin() as c:
+                c.execute(text(f"DROP SCHEMA {self.SCHEMA} CASCADE"))
+            admin.dispose()
+
+        self.addCleanup(drop)
+        with self.engine.begin() as c:
+            for ddl in (
+                    "CREATE TABLE website_collection_runs(id serial, status text, started_at timestamptz,"
+                    " finished_at timestamptz, search_attempted int, detail_attempted int,"
+                    " details_completed int, observations int, new_listings int, errors int, report text)",
+                    "CREATE TABLE scraping_logs(status text, errors_count int, end_time timestamp)",
+                    "CREATE TABLE car_listings(listing_id text, make text, model text, year int, price numeric,"
+                    " mileage int, first_seen_at timestamp, last_verified_at timestamp, source text,"
+                    " collection_method text, price_status text)",
+                    "CREATE TABLE dealer_vehicle_labels(listing_id text, make text, model text)",
+                    "CREATE TABLE listing_snapshots(id serial, listing_id text, observed_at timestamp,"
+                    " asking_price numeric, price_status text)"):
+                c.execute(text(ddl))
+
+    def drop(self, listing_id, old, new, hours_ago, now):
+        with self.engine.begin() as c:
+            c.execute(text("INSERT INTO car_listings(listing_id,make,model,year) VALUES (:i,'Volkswagen','Golf',2016)"),
+                      {"i": listing_id})
+            for price, age in ((old, hours_ago + 48), (new, hours_ago)):
+                c.execute(text("INSERT INTO listing_snapshots(listing_id,observed_at,asking_price,price_status)"
+                               " VALUES (:i,:at,:price,'priced')"),
+                          {"i": listing_id, "price": price,
+                           "at": (now - timedelta(hours=age)).replace(tzinfo=None)})
+
+    def test_drops_older_than_24_hours_are_excluded_and_three_largest_shown(self):
+        now = utc("2026-11-05T08:45:00")
+        self.drop("yesterday", 40000, 20000, 24.5, now)  # the biggest, but yesterday's news
+        for listing_id, cut, age in (("a", 100, 1), ("b", 900, 2), ("c", 500, 23.5), ("d", 700, 3)):
+            self.drop(listing_id, 10000, 10000 - cut, age, now)
+        result = load_digest_evidence(self.engine, now)
+        self.assertEqual(["b", "d", "c"], [item["listing_id"] for item in result["notable_cuts"]])
+        self.assertEqual(4, result["price_drops"])
+        self.assertNotIn("yesterday", render_digest(result, SARAJEVO))
+        tomorrow = load_digest_evidence(self.engine, now + timedelta(hours=24))
+        self.assertEqual([], tomorrow["notable_cuts"])
+        self.assertIn("Nema novih padova cijena (24h)", render_digest(tomorrow, SARAJEVO))
 
 
 class DigestDeliveryTests(unittest.TestCase):
@@ -494,6 +555,8 @@ class DigestDeliveryTests(unittest.TestCase):
         self.assertEqual(200, dry_status)
         self.assertEqual("dry_render", dry["reason"])
         self.assertIn("Djelimičan prolaz", dry["text"])
+        self.assertIn('href="https://cars.example/brzo"', calls[0][1]["text"])
+        self.assertIn("https://cars.example/provjeri?marka=Volkswagen", calls[0][1]["text"])
         self.assertTrue(dry["stale"])
         self.assertTrue(dry["partial"])
         self.assertEqual(200, test_status)

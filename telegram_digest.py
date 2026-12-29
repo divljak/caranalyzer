@@ -7,7 +7,7 @@ import json
 import os
 import tempfile
 import threading
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
 import logging
@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from database.run_outcome import classify, panel_problem, panel_report
+from market_labels import family
 from telegram_i18n import plural_bs, t
 from telegram_bot import (
     Html,
@@ -34,10 +35,11 @@ from telegram_bot import (
 
 
 MAX_DIGEST_CHARS = 4000  # Telegram allows 4096; HTML tags count here, so this is conservative
-DIGEST_CUTS = 1
-DIGEST_STANDOUTS = 2
+DIGEST_CUTS = 3
+DIGEST_STANDOUTS = 3
+DIGEST_WINDOW_HOURS = 24  # the morning digest never looks further back, so nothing repeats
 STALE_CLEAN_DAYS = 14
-PRICE_WINDOW_DAYS = 7
+PRICE_WINDOW_DAYS = 7  # the "Svi padovi" button
 SEND_HOUR = 9
 SEND_MINUTE_START = 40
 TEST_SEND_CONFIRM = "SEND_TEST"
@@ -136,60 +138,7 @@ SEEN_SQL = """
     AND NOT (r.year >= CAST(extract(year FROM (now() AT TIME ZONE 'UTC')) AS integer) - 5
              AND r.mileage > 80000*greatest(CAST(extract(year FROM (now() AT TIME ZONE 'UTC')) AS integer)-r.year,1))
   ORDER BY r.first_seen_at DESC,discount_pct DESC,r.listing_id
-  LIMIT 2
-"""
-# "Cijene": the make+model whose median asking price moved the most over the last PRICE_WINDOW_DAYS
-# versus the PRICE_WINDOW_DAYS before that. Each listing counts once per window (its latest priced
-# observation in it), at least TREND_MIN_ADS ads in both windows, new cars (year >= 2025 and under
-# 1,000 km) excluded. A NULL year or mileage is never "new".
-TREND_MIN_ADS = 10
-TREND_SQL = """
-  WITH obs AS (
-    SELECT DISTINCT ON (s.listing_id,w.win)
-      s.listing_id,w.win,s.asking_price,
-      trim(concat_ws(' ',coalesce(l.make,c.make),coalesce(l.model,c.model))) AS label
-    FROM listing_snapshots s
-    JOIN car_listings c ON c.listing_id=s.listing_id
-    LEFT JOIN dealer_vehicle_labels l ON l.listing_id=s.listing_id
-    CROSS JOIN LATERAL (SELECT CASE
-        WHEN s.observed_at>:mid AND s.observed_at<=:as_of THEN 'cur'
-        WHEN s.observed_at>:start AND s.observed_at<=:mid THEN 'prev' END AS win) w
-    WHERE w.win IS NOT NULL
-      AND c.source='olx.ba'
-      AND s.price_status='priced' AND s.asking_price>0
-      AND (c.year IS NULL OR c.mileage IS NULL OR c.year<2025 OR c.mileage>=1000)
-    ORDER BY s.listing_id,w.win,s.observed_at DESC,s.id DESC
-  ), med AS (
-    SELECT label,
-      count(*) FILTER (WHERE win='cur') AS n_cur,
-      count(*) FILTER (WHERE win='prev') AS n_prev,
-      percentile_cont(.5) WITHIN GROUP (ORDER BY asking_price) FILTER (WHERE win='cur') AS med_cur,
-      percentile_cont(.5) WITHIN GROUP (ORDER BY asking_price) FILTER (WHERE win='prev') AS med_prev
-    FROM obs WHERE label<>'' GROUP BY label
-  )
-  SELECT label,n_cur,n_prev,med_cur,med_prev,
-    round((CAST(med_cur AS numeric)/CAST(med_prev AS numeric)-1)*100) AS change_pct
-  FROM med
-  WHERE n_cur>=CAST(:min_ads AS integer) AND n_prev>=CAST(:min_ads AS integer) AND med_prev>0
-    AND round((CAST(med_cur AS numeric)/CAST(med_prev AS numeric)-1)*100)<>0
-  ORDER BY abs(med_cur/med_prev-1) DESC,label
-  LIMIT 1
-"""
-# Fallback "Najviše novih": the brand with the most ads our collector saw for the first time in the latest run
-# window (the same window as SEEN_SQL and the status line).
-# The collector does not record when an ad leaves search, so disappearance is not measured here.
-HOT_SQL = """
-  SELECT coalesce(nullif(trim(coalesce(l.make,c.make)),''),'Nepoznato') AS make,
-    count(*) AS n,
-    sum(count(*)) OVER () AS total
-  FROM car_listings c
-  LEFT JOIN dealer_vehicle_labels l USING(listing_id)
-  WHERE c.source='olx.ba'
-    AND c.collection_method IN ('olx_api','olx_website')
-    AND c.first_seen_at BETWEEN :started AND :finished
-  GROUP BY 1
-  ORDER BY n DESC,make
-  LIMIT 1
+  LIMIT 3
 """
 
 
@@ -458,6 +407,32 @@ def _amount(value):
     return f"{int(round(value)):,}".replace(",", ".")
 
 
+def _dashboard_base(market_url):
+    """TELEGRAM_MARKET_URL may be a bare origin or point at one page (NEXT.md: ``/market``)."""
+    if not market_url:
+        return None
+    parsed = urlparse(market_url)
+    path = parsed.path.rstrip("/")
+    for page in ("/market", "/brzo", "/provjeri", "/pregled"):
+        if path.endswith(page):
+            path = path[:-len(page)]
+            break
+    return f"{parsed.scheme}://{parsed.netloc}{path}"
+
+
+def _check_link(base, item):
+    """" · Provjeri" for a car with a make and model: the dashboard check of that model and year."""
+    make = str(item.get("make") or "").strip()
+    model = str(item.get("model") or "").strip()
+    if not (base and make and model):
+        return ""
+    query = {"marka": make, "model": family(make, model)}
+    if item.get("year"):
+        query["godina"] = item["year"]
+    url = f"{base}/provjeri?{urlencode(query, quote_via=quote)}"
+    return f' · <a href="{esc(url)}">Provjeri</a>'
+
+
 def assess(evidence):
     now = _aware(evidence.get("generated_at")) or datetime.now(timezone.utc)
     clean = _aware(evidence.get("clean_at"))
@@ -532,82 +507,86 @@ def _row(text, optional=False):
     return (text, optional)
 
 
-def render_digest(evidence, tz=SARAJEVO):
-    """Compact Bosnian morning digest in Telegram HTML. Never infers a sale or a publish date."""
+def render_digest(evidence, tz=SARAJEVO, market_url=None):
+    """Compact Bosnian morning digest in Telegram HTML. Never infers a sale or a publish date.
+
+    Only the last 24 hours: price drops and newly seen underpriced ads. With ``market_url`` each car
+    links to its dashboard check.
+    """
     flags = assess(evidence)
     now = _aware(evidence.get("generated_at")) or datetime.now(timezone.utc)
     local = now.astimezone(tz)
     run = evidence.get("run")
+    base = _dashboard_base(market_url)
     status = _status_line(run, flags)
+    finished = _aware(run.get("finished_at")) if run else None
+    old_run = None
+    if finished and finished <= now - timedelta(hours=DIGEST_WINDOW_HOURS):
+        old_run = (f"⚠️ Nema prolaza kolektora u zadnja {DIGEST_WINDOW_HOURS}h "
+                   f"(zadnji {_stamp(finished, tz)})")
+        if status.startswith("✅"):  # an old clean run is not "all good" today
+            status, old_run = old_run, None
     if flags["trends_stale"] and run:
         status += f" · cijene orijentaciono (zadnji čist prolaz {_stamp(evidence.get('clean_at'), tz)})"
     parts = [
         _row(f"🚗 <b>Garaža · {_WEEKDAYS[local.weekday()]} {local.day}. {_MONTHS[local.month - 1]}</b>"),
         _row(esc(status)),
     ]
+    if old_run:
+        parts.append(_row(esc(old_run)))
     warning = _anomaly_line(run, status)
     if warning:
         parts.append(_row(esc(warning)))
     if flags["partial"] and flags["panel"]:  # the status line is about the feed: the panel gets its own
         parts.append(_row(esc(f"⚠️ {flags['panel']}")))
 
-    cuts = list(evidence.get("notable_cuts") or [])
-    if cuts:
-        item = cuts[0]
+    cuts = list(evidence.get("notable_cuts") or [])[:DIGEST_CUTS]
+    for index, item in enumerate(cuts):
         new, old = item.get("asking_price"), item.get("previous_price")
         pct = round((old - new) / old * 100) if new and old else None
         change = f" (−{pct}%)" if pct else ""
         parts.append(_row(
-            f"📉 Najveći pad ({PRICE_WINDOW_DAYS} dana): {_car(item)} −{esc(_money(old - new))} → "
-            f"<b>{esc(_money(new))}</b> <s>{esc(_amount(old))}</s>{esc(change)}"))
-    else:
-        parts.append(_row(esc(f"📉 Nema padova cijena ({PRICE_WINDOW_DAYS} dana)")))
+            f"📉 {_car(item)} −{esc(_money(old - new))} → "
+            f"<b>{esc(_money(new))}</b> <s>{esc(_amount(old))}</s>{esc(change)}{_check_link(base, item)}",
+            optional=index > 0))
+    if not cuts:
+        parts.append(_row(esc(f"📉 Nema novih padova cijena ({DIGEST_WINDOW_HOURS}h)")))
 
     for item in list(evidence.get("first_seen") or [])[:DIGEST_STANDOUTS]:
         parts.append(_row(
             f"🆕 {_car(item)}: <b>{esc(_money(item.get('price')))}</b> · "
             + esc(f"{int(item.get('discount_pct') or 0)}% ispod medijana {_money(item.get('med_price'))} "
-                  f"za {int(item.get('n') or 0)} sličnih · {_amount(item.get('mileage') or 0)} km"),
+                  f"za {int(item.get('n') or 0)} sličnih · {_amount(item.get('mileage') or 0)} km")
+            + _check_link(base, item),
             optional=True))
-
-    trend = evidence.get("trend")
-    hot = evidence.get("hot")
-    if trend and trend.get("label") and trend.get("change_pct"):
-        pct = int(trend["change_pct"])
-        sign = "−" if pct < 0 else "+"
-        n = int(trend.get("n_cur") or 0)
-        parts.append(_row(esc(
-            f"🔥 {trend['label']}: medijan {sign}{abs(pct)}% ove sedmice "
-            f"({_money(trend.get('med_cur'))}, {n} {plural_bs(n, 'oglas', 'oglasa', 'oglasa')})"),
-            optional=True))
-    elif hot and hot.get("make"):
-        parts.append(_row(esc(f"🔥 Najviše novih: {hot['make']} ({int(hot.get('n') or 0)} "
-                              f"od {int(hot.get('total') or 0)})"), optional=True))
 
     parts.append(_row("<i>" + esc("Tražene cijene, ne prodajne. Novo = prvi put viđeno kod nas, "
                                   "ne datum objave.") + "</i>"))
+    if base:
+        parts.append(_row(f'📊 <a href="{esc(base + "/brzo")}">Otvori dashboard</a>'))
     return Html(_assemble(parts))
 
 
 def load_digest_evidence(engine, now):
     as_of = _aware(now)
-    cutoff = as_of - timedelta(days=PRICE_WINDOW_DAYS)
+    cutoff = as_of - timedelta(hours=DIGEST_WINDOW_HOURS)
+    # observed_at is stored as naive UTC: compare it as such, whatever the session time zone.
+    window = {"cutoff": cutoff.replace(tzinfo=None), "as_of": as_of.replace(tzinfo=None)}
     with engine.begin() as connection:
         _statement_timeout(connection)
         run = _one(connection, RUN_SQL)
         clean = connection.execute(text(CLEAN_SQL)).scalar()
         latest = connection.execute(text(SNAPSHOT_SQL)).scalar()
-        prices = _one(connection, PRICE_SQL, {"cutoff": cutoff, "as_of": as_of}) or {}
-        cuts = _all(connection, CUTS_SQL, {"cutoff": cutoff, "as_of": as_of, "limit": DIGEST_CUTS})
+        prices = _one(connection, PRICE_SQL, window) or {}
+        # Over-fetch: one car that dropped twice in the window must not take two of the places.
+        rows = _all(connection, CUTS_SQL, {**window, "limit": DIGEST_CUTS * 4})
+        cuts = {}
+        for row in rows:
+            cuts.setdefault(row.get("listing_id"), row)
         seen = []
-        hot = None
-        trend = _one(connection, TREND_SQL, {
-            "as_of": as_of, "mid": cutoff, "start": cutoff - timedelta(days=PRICE_WINDOW_DAYS),
-            "min_ads": TREND_MIN_ADS})
-        if run and run.get("started_at") and run.get("finished_at"):
-            window = {"started": run["started_at"], "finished": run["finished_at"]}
-            seen = _all(connection, SEEN_SQL, window)
-            hot = _one(connection, HOT_SQL, window)
+        # "New" means new since yesterday: an older run's finds were already in an earlier digest.
+        if run and run.get("started_at") and run.get("finished_at") and _aware(run["finished_at"]) > cutoff:
+            seen = _all(connection, SEEN_SQL, {"started": run["started_at"], "finished": run["finished_at"]})
     return {
         "generated_at": as_of,
         "run": run,
@@ -616,10 +595,8 @@ def load_digest_evidence(engine, now):
         "price_sample": int(prices.get("sample_size") or 0),
         "price_drops": int(prices.get("drops") or 0),
         "price_increases": int(prices.get("increases") or 0),
-        "notable_cuts": cuts,
+        "notable_cuts": list(cuts.values())[:DIGEST_CUTS],
         "first_seen": seen,
-        "hot": hot,
-        "trend": trend,
     }
 
 
@@ -680,7 +657,7 @@ def handle_digest(engine, *, headers, mode, environ=None, now=None, ledger=None,
     now = now or datetime.now(timezone.utc)
     evidence = load_digest_evidence(engine, now)
     flags = assess(evidence)
-    text = render_digest(evidence, config.timezone)
+    text = render_digest(evidence, config.timezone, config.market_url)
     if ledger is None:
         ledger = DatabaseLedger(engine, default_ledger(environ), config.chat_id)
     confirmed = _header(headers, "x-digest-confirm").strip() == TEST_SEND_CONFIRM
