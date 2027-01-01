@@ -275,11 +275,37 @@ class MorningAndFallbackTests(unittest.TestCase):
         self.assertEqual((3, 18, 39), self.used())
         self.assertLessEqual(sum(self.used()), 60)
 
-    def test_the_fallback_stops_at_the_budget_and_still_reports_what_is_missing(self):
-        status, _, _ = self.run_collector(slow_reads={2, 9, 17, 25})
-        self.assertEqual((1, (3, 17, 38)), (status, self.used()))  # 3 retries, 2 visits left for the fallback
+    def test_five_timeouts_leave_a_fallback_visit_for_every_missing_model(self):
+        # Dec 31: immediate retries spent 3 of 5 spare visits before all 5 misses were known.
+        status, result, visits = self.run_collector(slow_reads={2, 9, 17, 25, 30})
+        self.assertEqual(1, status)
+        self.assertEqual((30, 0), (result['market_panel']['observed'], result['market_panel']['retries']))
+        missing = self.stored_coverage()['missing']
+        self.assertEqual(5, len(missing))
+        self.assertEqual(35, len(self.panel_reads(visits)))
+
         status, result, visits = self.run_collector()
-        self.assertEqual((1, 2), (status, len(self.panel_reads(visits))))
-        self.assertEqual((33, 2), (self.stored_coverage()['read'], len(self.stored_coverage()['missing'])))
+        self.assertEqual(0, status)
+        self.assertEqual(sorted(missing), sorted(self.urls[url][1].key for url in self.panel_reads(visits)))
+        self.assertEqual({'tracked': 35, 'read': 35, 'missing': []}, self.stored_coverage())
+        self.assertEqual(40, self.used()[2])
+        self.assertLessEqual(sum(self.used()), 60)
+
+    def test_four_timeouts_preserve_four_fallback_visits(self):
+        status, result, _ = self.run_collector(slow_reads={2, 9, 17, 25})
+        self.assertEqual((1, (3, 17, 36)), (status, self.used()))  # only 1 retry, 4 visits stay for fallback
+        self.assertEqual(1, result['market_panel']['retries'])
+        status, result, visits = self.run_collector()
+        self.assertEqual((0, 4), (status, len(self.panel_reads(visits))))
+        self.assertEqual({'tracked': 35, 'read': 35, 'missing': []}, self.stored_coverage())
+        self.assertEqual(40, self.used()[2])
+        self.assertLessEqual(sum(self.used()), 60)
+
+    def test_the_fallback_stops_at_the_budget_and_still_reports_what_is_missing(self):
+        status, _, _ = self.run_collector(slow_reads={2, 7, 12, 17, 22, 27})
+        self.assertEqual((1, (3, 17, 35)), (status, self.used()))  # 6 misses exceed the 5 spare visits
+        status, result, visits = self.run_collector()
+        self.assertEqual((1, 5), (status, len(self.panel_reads(visits))))
+        self.assertEqual((34, 1), (self.stored_coverage()['read'], len(self.stored_coverage()['missing'])))
         self.assertEqual(40, self.used()[2])
         self.assertLessEqual(sum(self.used()), 60)

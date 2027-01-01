@@ -208,6 +208,20 @@ class PanelRunTests(unittest.TestCase):
             self.assertEqual(('2.0 TDI', 'automatic', 'DSG'), (spec.engine_token, spec.gearbox, spec.gearbox_detail))
             self.assertEqual(2, s.get(MarketPanelBudget, self.clock.date()).panel_visits)
 
+    def test_a_legitimately_empty_model_is_read_and_skipped_on_the_fallback(self):
+        from unittest.mock import patch
+        from scripts.direct_collector import panel_coverage
+        report = self.run_day([], golf_total=0)
+        self.assertEqual(('completed', 2), (report['status'], report['observed']))
+        with self.sessions() as s:
+            obs = s.query(ModelStockObservation).filter_by(model_key='vw-golf').one()
+            self.assertEqual((0, 0), (obs.source_total, obs.page_listings))
+        with patch('run_website_sync.utcnow', return_value=self.clock):
+            self.assertEqual({'tracked': 2, 'read': 2, 'missing': []}, panel_coverage(self.store, self.config))
+        self.visits.clear()
+        self.assertEqual(0, self.run_day([], golf_total=0)['attempted'])
+        self.assertEqual([], self.visits)
+
     def test_new_ads_and_window_drops_are_recorded_and_open_priority_events(self):
         self.run_day(['800001', '800002', '800003', '800004'])
         self.next_day()
@@ -304,6 +318,7 @@ class PanelRunTests(unittest.TestCase):
         self.assertEqual(('completed', 2, 1, []), (report['status'], report['observed'], report['retries'],
                                                    report['failures']))
         self.assertEqual((3, 1), (len(self.visits), browser.restarts))
+        self.assertEqual(2, len({url for url, _ in self.visits[:2]}))  # all first reads precede the retry
         self.assertIn(60, self.sleeps)
         with self.sessions() as s:
             self.assertEqual(3, s.get(MarketPanelBudget, self.clock.date()).panel_visits)  # the retry is counted
@@ -316,7 +331,17 @@ class PanelRunTests(unittest.TestCase):
                          [(f['model_key'], f['reason'], f['attempts']) for f in report['failures']])
         self.assertEqual(['vw-passat'], [m['model_key'] for m in report['models']])
 
-    def test_retries_take_only_half_of_the_spare_visits_and_never_a_first_read(self):
+    def test_a_retry_pass_does_not_count_the_same_model_as_a_third_consecutive_failure(self):
+        # Both first reads fail; the first retry still fails, but the second model can recover.
+        order = rotated([m for m in self.config.models if m.configured], self.clock.date())
+        browser = self.flaky({panel_search_url(order[0].olx_params): 9,
+                              panel_search_url(order[1].olx_params): 1})
+        report = self.run_day(['800001'], browser=browser, config=parse_config(config_data(panel_retries=5)))
+        self.assertEqual(('partial', 1, 2, None),
+                         (report['status'], report['observed'], report['retries'], report['stopped_reason']))
+        self.assertEqual([order[0].key], [f['model_key'] for f in report['failures']])
+
+    def test_retries_preserve_a_fallback_visit_for_each_missing_model(self):
         models = [{'key': f'm-{i}', 'make': 'VW', 'model': f'M{i}', 'olx_params': {'models': str(i)}} for i in range(8)]
         config = parse_config(config_data(models, panel_searches=8, panel_retries=3))
         self.pages = {panel_search_url({'models': str(i)}):
@@ -325,8 +350,8 @@ class PanelRunTests(unittest.TestCase):
         browser = self.flaky({panel_search_url(order[i]): 9 for i in (0, 2, 4, 6)})
         report = collect_panel(self.db, self.store, browser, config, run_id=self.run_id, now=self.now,
                                sleep=self.sleeps.append)
-        # 3 spare visits -> 2 retries here, 1 is left for the fallback; every model still gets its first read.
-        self.assertEqual((8, 2, 4, 10), (report['attempted'], report['retries'], report['observed'], len(self.visits)))
+        # Four misses exceed the three spare visits: none may be spent on immediate retries.
+        self.assertEqual((8, 0, 4, 8), (report['attempted'], report['retries'], report['observed'], len(self.visits)))
 
     def test_parse_errors_and_refusals_are_not_retried(self):
         config = parse_config(config_data(panel_retries=5))

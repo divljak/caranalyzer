@@ -4,14 +4,15 @@ Rules (same as the existing collector, enforced in MarketPanelStore.reserve_pane
 - every visit is counted before navigation, at least 15 s apart, under a hard daily cap;
 - a refusal (403/429/challenge -> WebsiteBlocked) pauses ALL website checks for 24 h and stops
   the run at once; a pause already in force means no visit at all;
-- a model whose page times out gets one delayed retry, only from the visits spare after one first read
-  per model, then it is skipped; other read failures are not retried;
+- timed-out models get at most one delayed retry after all first reads, only when a fallback visit
+  remains for every unread model; other read failures are not retried;
 - three failed models in a row stop the run;
 - an ad the database rejects is logged and skipped, never its model or the run;
 - a same-day rerun (the fallback) visits only the models that were not read yet.
 Browser and clock are injected so tests never visit OLX.
 """
 from datetime import datetime, timezone
+from itertools import chain
 import logging
 import time
 
@@ -89,9 +90,9 @@ def mostly_unstored(unstored, listings):
 
 
 def retry_allowance(store, budget, pending, now):
-    """Retries this run may make: half the spare visits (rounded up), the rest stays for the fallback."""
+    """Spare visits after reserving one fallback read for every model still missing."""
     left = min(budget.panel_visits - store.panel_used(now), budget.daily_request_cap - store.requests_used(now))
-    return (max(0, left - pending) + 1) // 2
+    return max(0, left - pending)
 
 
 def collect_panel(db, store, browser, config, *, run_id=None, now=utcnow, sleep=time.sleep,
@@ -109,6 +110,7 @@ def collect_panel(db, store, browser, config, *, run_id=None, now=utcnow, sleep=
     def model_failed(model, reason, exception, **details):
         """One model's reason; True when too many in a row mean the run must stop."""
         nonlocal consecutive
+        report['failures'] = [f for f in report['failures'] if f['model_key'] != model.key]
         report['failures'].append({'model_key': model.key, 'reason': reason, 'exception': exception, **details})
         log.warning('Panel model %s failed: %s (%s)', model.key, reason, exception)
         consecutive += 1
@@ -122,46 +124,43 @@ def collect_panel(db, store, browser, config, *, run_id=None, now=utcnow, sleep=
         done = store.observed_models(today)
         report['already_observed'] = [m.key for m in configured if m.key in done]
         pending = [m for m in rotated(configured, today) if m.key not in done]
-        max_retries = retry_allowance(store, budget, len(pending), now())
-        for model in pending:
-            if report['attempted'] >= budget.panel_searches:
+        retry_models = []
+        # chain enters the retry queue only after every first read, when the actual misses are known.
+        for model in chain(pending, retry_models):
+            retry = model.key in tried
+            if retry:
+                missing = len(pending) - report['observed']
+                if not retry_allowance(store, budget, missing, now()):
+                    break
+                if not report['retries']:
+                    consecutive = 0  # start a new pass; do not count the same model twice in a streak
+                log.warning('Panel model %s timed out; retrying once after the first pass', model.key)
+                sleep(retry_delay)
+            elif report['attempted'] >= budget.panel_searches:
                 report['stopped_reason'] = 'panel_budget'
                 break
             current = model.key
             url = panel_search_url(model.olx_params)
             wait = store.reserve_panel(now(), budget.panel_visits, budget.daily_request_cap, budget.delay_seconds)
-            report['attempted'] += 1
-            tried.add(model.key)
+            if retry:
+                report['retries'] += 1
+            else:
+                report['attempted'] += 1
+                tried.add(model.key)
             if wait:
                 sleep(wait)
-            page, error, attempts = None, None, 1
-            while page is None:
-                try:
-                    page = parse_search(browser.read(url, 'search'), 1, url)
-                except WebsiteBlocked:
-                    raise
-                except (WebsiteReadError, *TIMEOUT_ERRORS) as exc:
-                    error = exc
-                    if not isinstance(exc, TIMEOUT_ERRORS):
-                        break
+            try:
+                page = parse_search(browser.read(url, 'search'), 1, url)
+            except WebsiteBlocked:
+                raise
+            except (WebsiteReadError, *TIMEOUT_ERRORS) as exc:
+                if isinstance(exc, TIMEOUT_ERRORS):
                     recover(browser)
-                    if attempts > 1 or report['retries'] >= max_retries:
-                        break
-                    log.warning('Panel model %s timed out; retrying once', model.key)
-                    sleep(retry_delay)
-                    try:
-                        wait = store.reserve_panel(now(), budget.panel_visits, budget.daily_request_cap,
-                                                   budget.delay_seconds)
-                    except PanelBudgetExhausted:
-                        break
-                    attempts += 1
-                    report['retries'] += 1
-                    if wait:
-                        sleep(wait)
-            if page is None:
-                details = {'message': str(error)[:200], 'attempts': attempts,
-                           **(getattr(error, 'diagnostics', None) or {})}
-                if model_failed(model, failure_reason(error), type(error).__name__, **details):
+                    if not retry:
+                        retry_models.append(model)
+                details = {'message': str(exc)[:200], 'attempts': 2 if retry else 1,
+                           **(getattr(exc, 'diagnostics', None) or {})}
+                if model_failed(model, failure_reason(exc), type(exc).__name__, **details):
                     break
                 continue
             observed_at = now()
@@ -180,6 +179,7 @@ def collect_panel(db, store, browser, config, *, run_id=None, now=utcnow, sleep=
                     break
                 continue
             consecutive = 0
+            report['failures'] = [f for f in report['failures'] if f['model_key'] != model.key]
             summary['rejected_cards'] = page['rejected']
             report['models'].append(summary)
             report['observed'] += 1
