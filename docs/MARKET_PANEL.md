@@ -49,8 +49,9 @@ in `config/tracked_models.json` that has an OLX filter:
 - **Feed:** the first search page that times out gets one retry (3 min later, fresh browser). A page that still
   times out is skipped (`skipped_pages` in the run report); the other pages, ad checks and panel still run.
   A timed-out ad page is recorded as `check_failed`; two in a row stop the ad checks, not the run.
-- **Panel:** a timed-out model is read once more after 60 s, then skipped. One run may spend half of the spare
-  panel visits on retries (3 of 5 on a normal day); the rest is left for the fallback.
+- **Panel:** finish every first read before retrying timed-out models once, after a 60 s pause. Each retry
+  must leave one fallback visit per model still unread. Five misses keep all five spare visits for the
+  fallback; fewer misses can use spare visits in this run without starving later models.
 - **Budget:** while a tracked model is unread, ad-page checks stop at 16 so that 35 + 5 panel visits fit under
   60. After the panel, the checks that were held back and are not needed run (back up to 20 on a normal day).
 - **Coverage:** `market_panel.coverage` in the run report lists the models still unread today. Any missing model
